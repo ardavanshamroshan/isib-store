@@ -1,0 +1,7 @@
+{
+    "User": true,
+    "Product": true,
+    "Order": true,
+    "Payment": true,
+    "Delivery": true
+}

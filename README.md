@@ -14,6 +14,7 @@ This repository is a **Senior PHP/Laravel Backend** technical assignment. Focus 
 | Database | MySQL (PostgreSQL compatible via Eloquent/migrations) |
 | Queue | Redis |
 | Cache | Redis |
+| Architecture | Modular monolith (`nwidart/laravel-modules`) |
 | Tests | PestPHP |
 | Code style | Laravel Pint |
 
@@ -79,6 +80,46 @@ vendor/bin/pint --test
 Later stages add modular structure, inventory-safe checkout, idempotency, HMAC payment webhooks, queued delivery with retries, policies, rate limits, structured logging, caching, API docs, and a minimal admin panel.
 
 **This foundation step intentionally contains no domain business logic.**
+
+## Modular architecture
+
+Lightweight modular monolith under `Modules/`:
+
+| Module | Responsibility |
+| --- | --- |
+| User | Identity / customer concerns |
+| Product | Catalog + inventory ownership |
+| Order | Checkout + order lifecycle |
+| Payment | Gateway + webhook handling |
+| Delivery | Async account delivery |
+
+Package defaults are used (`config/modules.php` unmodified), so each module follows the standard layout:
+
+```
+Modules/Order/
+├── app/
+│   ├── Http/Controllers/
+│   ├── Models/
+│   ├── Services/
+│   ├── Actions/
+│   ├── Jobs/
+│   ├── Policies/
+│   └── Providers/
+├── config/
+├── database/{migrations,factories,seeders}
+├── resources/
+├── routes/
+└── tests/{Feature,Unit}
+```
+
+No repository layer, CQRS, or event sourcing — boundaries first, complexity later.
+
+Verify:
+
+```bash
+php artisan module:list
+php artisan test --compact --filter=ModularArchitecture
+```
 
 ## Quality tools
 
