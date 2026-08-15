@@ -41,6 +41,7 @@ php artisan key:generate
 #    CACHE_STORE=redis
 #    REDIS_HOST=127.0.0.1
 #    AUTH_MODEL=Modules\User\Models\User
+#    PAYMENT_WEBHOOK_SECRET=<long-random-secret>
 
 # 3. Start Redis (example via Homebrew)
 brew services start redis
@@ -297,6 +298,42 @@ php artisan test --compact --filter=Oversell
 ```
 
 `OversellPreventionTest` proves stock = 1 → only one order, stock never negative. Default phpunit uses sqlite `:memory:` (weak `FOR UPDATE`); the suite uses a reliable multi-buyer contention simulation through `CheckoutService`.
+
+#### Payment webhook (HMAC)
+
+Gateway confirms payment via `POST /api/webhooks/payment`. **Never trust the body until the signature is verified.**
+
+```http
+POST /api/webhooks/payment
+Content-Type: application/json
+X-Signature: <hmac_sha256_hex>
+
+{"order_id":1,"transaction_id":"txn_123","status":"succeeded"}
+```
+
+Sign with shared secret from env (`PAYMENT_WEBHOOK_SECRET` → `config('services.payment_webhook.secret')`):
+
+```bash
+# example signature (macOS / Linux)
+BODY='{"order_id":1,"transaction_id":"txn_123","status":"succeeded"}'
+SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$PAYMENT_WEBHOOK_SECRET" | awk '{print $2}')
+curl -s -X POST "$APP_URL/api/webhooks/payment" \
+  -H "Content-Type: application/json" \
+  -H "X-Signature: $SIG" \
+  -d "$BODY"
+```
+
+**Postman:** Body = raw JSON (same bytes used for HMAC). Header `X-Signature` = `hash_hmac('sha256', rawBody, secret)`. Wrong/missing signature → `401` (middleware). Valid → Form Request validates fields → payment updated → `DeliverOrderJob` queued. Response via `PaymentResource`. Secrets/signatures are not logged.
+
+| Concept | Notes |
+| --- | --- |
+| HMAC | Shared secret + payload → digest; only someone with the secret can forge a valid `X-Signature` |
+| Why sensitive | Public URL; without verify, attacker marks orders paid / triggers delivery |
+| Attacks blocked | Forged success webhooks, replay of unsigned bodies, casual tampering |
+
+```bash
+php artisan test --compact --filter=PaymentWebhook
+```
 
 Verify:
 
