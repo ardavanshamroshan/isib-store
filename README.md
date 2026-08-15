@@ -189,10 +189,36 @@ AUTH_MODEL=Modules\User\Models\User
 
 Do not leave the old `App\Models\User` value — that class no longer exists.
 
-Business rules stay out of models — Services/Actions later.
+Business rules stay out of models — live in Services (orchestration) and Actions (single operations).
 
 ```bash
 php artisan test --compact --filter=DomainModels
+```
+
+#### Checkout flow
+
+`CheckoutService` orchestrates; `CreateOrderAction` creates the order row.
+
+1. Find product  
+2. Ensure stock ≥ 1  
+3. `$this->createOrder->handle(...)` → pending order  
+4. Decrement stock  
+
+- Action is constructor-injected (not static / not `new`).
+- Call via `handle()` for readability (not `__invoke`).
+- Whole flow inside a DB transaction.
+- No controller logic.
+- Idempotency key accepted but not enforced yet.
+- No `lockForUpdate` yet (race still possible).
+
+```bash
+php artisan test --compact --filter=CheckoutService
+
+php artisan tinker
+>>> $user = Modules\User\Models\User::factory()->create();
+>>> $product = Modules\Product\Models\Product::factory()->withStock(2)->create();
+>>> $order = app(Modules\Order\Services\CheckoutService::class)->checkout($user, $product->id);
+>>> $product->fresh()->stock; // 1
 ```
 
 Verify:
