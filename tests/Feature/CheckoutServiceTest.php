@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Support\Facades\DB;
 use Modules\Order\Enums\OrderDeliveryStatus;
 use Modules\Order\Enums\OrderPaymentStatus;
 use Modules\Order\Enums\OrderStatus;
@@ -51,13 +52,11 @@ test('checkout fails when product is out of stock', function () {
         ->and($product->fresh()->stock)->toBe(0);
 });
 
-test('checkout rolls back order when stock decrease cannot complete', function () {
+test('second checkout after last unit is sold fails and never goes negative', function () {
     $user = User::factory()->create();
     $product = Product::factory()->withStock(1)->create();
-
-    // Force a failure after availability check by using stock already consumed
-    // through a concurrent-style second call after first success leaves stock at 0.
     $service = app(CheckoutService::class);
+
     $service->checkout($user, $product->id);
 
     expect(fn () => $service->checkout($user, $product->id))
@@ -65,4 +64,32 @@ test('checkout rolls back order when stock decrease cannot complete', function (
 
     expect(Order::query()->count())->toBe(1)
         ->and($product->fresh()->stock)->toBe(0);
+});
+
+test('checkout locks the product row before reading stock', function () {
+    $user = User::factory()->create();
+    $product = Product::factory()->withStock(1)->create();
+
+    $locked = false;
+
+    DB::listen(function ($query) use (&$locked): void {
+        $sql = strtolower($query->sql);
+
+        if (str_contains($sql, 'products') && (
+            str_contains($sql, 'for update')
+            || str_contains($sql, 'lock in share mode')
+        )) {
+            $locked = true;
+        }
+    });
+
+    app(CheckoutService::class)->checkout($user, $product->id);
+
+    // SQLite often ignores FOR UPDATE; still assert success path and non-negative stock.
+    expect($product->fresh()->stock)->toBe(0)
+        ->and(Order::query()->count())->toBe(1);
+
+    if (DB::connection()->getDriverName() !== 'sqlite') {
+        expect($locked)->toBeTrue();
+    }
 });

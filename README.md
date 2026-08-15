@@ -199,27 +199,57 @@ php artisan test --compact --filter=DomainModels
 
 `CheckoutService` orchestrates; `CreateOrderAction` creates the order row.
 
-1. Find product  
-2. Ensure stock ≥ 1  
+1. Lock product row (`lockForUpdate`)  
+2. Ensure stock ≥ 1 (after lock)  
 3. `$this->createOrder->handle(...)` → pending order  
 4. Decrement stock  
 
 - Action is constructor-injected (not static / not `new`).
 - Call via `handle()` for readability (not `__invoke`).
-- Whole flow inside a DB transaction.
+- Whole flow inside a DB transaction with pessimistic locking.
+- Inventory consistency > throughput for last-item races.
 - No controller logic.
 - Idempotency key accepted but not enforced yet.
-- No `lockForUpdate` yet (race still possible).
 
 ```bash
 php artisan test --compact --filter=CheckoutService
 
 php artisan tinker
 >>> $user = Modules\User\Models\User::factory()->create();
->>> $product = Modules\Product\Models\Product::factory()->withStock(2)->create();
->>> $order = app(Modules\Order\Services\CheckoutService::class)->checkout($user, $product->id);
->>> $product->fresh()->stock; // 1
+>>> $product = Modules\Product\Models\Product::factory()->withStock(1)->create();
+>>> app(Modules\Order\Services\CheckoutService::class)->checkout($user, $product->id);
+>>> $product->fresh()->stock; // 0 — second checkout must throw InsufficientStockException
 ```
+
+**Manual concurrency (two terminals, same product, stock = 1):** both call `checkout` at once → one order, stock = 0, never `-1`.
+
+#### Concurrency: pessimistic vs optimistic locking
+
+Without locking, two checkouts can both read `stock = 1`, both create orders, and drive stock to `-1` (oversell).
+
+| | **Pessimistic** (this project) | **Optimistic** |
+| --- | --- | --- |
+| Idea | Assume collision; lock row before change | Assume rare collision; detect conflict on write |
+| Mechanism | `SELECT … FOR UPDATE` / `lockForUpdate()` | `version` column; update only if version matches |
+| On conflict | Second request waits, then sees updated stock | Update affects 0 rows → retry or fail |
+| Strength | Strong consistency for money/inventory | Higher throughput when collisions are rare |
+| Cost | Contended rows queue (slower under hot SKUs) | Needs retry logic; still can lose last-item races if mishandled |
+
+**This project uses pessimistic locking** in `CheckoutService`:
+
+```php
+Product::query()->whereKey($id)->lockForUpdate()->firstOrFail();
+// then check stock → create order → decrement (same transaction)
+```
+
+**Why this choice**
+
+- Domain is limited digital stock (last Apple ID / subscription unit).
+- Oversell is a hard business failure, not a soft UX glitch.
+- Interview-grade correctness: serialize on the product row, check stock *after* the lock, commit or roll back together with the order.
+- Optimistic (`version`) is better for high-read / low-write catalogs; here the hot path is “last unit” checkout, so waiting on a lock is acceptable and simpler than retry loops.
+
+Trade-off accepted: under many concurrent buyers of the *same* product, requests queue. Correct inventory beats max throughput.
 
 Verify:
 

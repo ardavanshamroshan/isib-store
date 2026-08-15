@@ -31,9 +31,9 @@ class CheckoutService
         int $productId,
         ?string $idempotencyKey = null,
     ): Order {
-        // Transaction protects order creation + stock decrease consistency.
+        // Transaction + row lock keep order creation and stock decrease atomic.
         return DB::transaction(function () use ($user, $productId, $idempotencyKey): Order {
-            $product = $this->findProduct($productId);
+            $product = $this->findProductForUpdate($productId);
 
             $this->ensureStockIsAvailable($product);
 
@@ -49,10 +49,14 @@ class CheckoutService
         });
     }
 
-    private function findProduct(int $productId): Product
+    private function findProductForUpdate(int $productId): Product
     {
-        // Plain find for now — switch to lockForUpdate when adding concurrency control.
-        return Product::query()->findOrFail($productId);
+        // lockForUpdate: concurrent checkouts serialize on this product row.
+        // Inventory correctness > throughput for limited digital stock (last-item races).
+        return Product::query()
+            ->whereKey($productId)
+            ->lockForUpdate()
+            ->firstOrFail();
     }
 
     /**
@@ -60,6 +64,7 @@ class CheckoutService
      */
     private function ensureStockIsAvailable(Product $product): void
     {
+        // Check only after the row lock — a pre-lock read can see stale stock.
         if ($product->stock < 1) {
             throw InsufficientStockException::forProduct($product);
         }
