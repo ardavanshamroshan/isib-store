@@ -209,7 +209,7 @@ php artisan test --compact --filter=DomainModels
 - Whole flow inside a DB transaction with pessimistic locking.
 - Inventory consistency > throughput for last-item races.
 - No controller logic.
-- Idempotency key accepted but not enforced yet.
+- Idempotency enforced via `Idempotency-Key` + unique DB index.
 
 ```bash
 php artisan test --compact --filter=CheckoutService
@@ -222,6 +222,47 @@ php artisan tinker
 ```
 
 **Manual concurrency (two terminals, same product, stock = 1):** both call `checkout` at once → one order, stock = 0, never `-1`.
+
+#### Idempotency
+
+Retries must not create a second order. Clients send:
+
+```http
+POST /api/orders/checkout
+Idempotency-Key: checkout-request-123
+Content-Type: application/json
+
+{"product_id": 1}
+```
+
+(Authenticated user required.)
+
+| Call | Result |
+| --- | --- |
+| First | `201` + new order; stock decremented once |
+| Same key + same payload | `200` + original order; no second row; stock unchanged |
+| Same key + different `product_id` | `409` conflict |
+
+Guards (why lookup runs twice):
+
+| Step | Where | Why |
+| --- | --- | --- |
+| 1 | **Outside** the transaction | Fast replay: order already exists → return it without opening a TX or locking stock |
+| 2 | **Inside** the transaction | Race safety: another request may have inserted the same key between step 1 and create; re-check before `lockForUpdate` / decrement so we never touch inventory on a duplicate |
+| 3 | **Unique index** on `orders.idempotency_key` | Final integrity if two inserts still race |
+| 4 | Catch `UniqueConstraintViolationException` | Loser of the unique race returns the winner’s order |
+
+Outer-only would be unsafe under concurrency. Inner-only would be correct but waste a transaction on every retry.
+
+HTTP responses use `OrderResource` (lists later: `OrderResource::collection(...)`).
+
+Ownership of an existing idempotent order is authorized via `OrderPolicy::view` (`#[UsePolicy]` on `Order` + `Gate::authorize`). Same key + different `product_id` stays an idempotency `409`, not a policy denial.
+
+Controller-only “if exists return” is not enough — two parallel requests can both pass the check before either inserts.
+
+```bash
+php artisan test --compact --filter=CheckoutIdempotency
+```
 
 #### Concurrency: pessimistic vs optimistic locking
 

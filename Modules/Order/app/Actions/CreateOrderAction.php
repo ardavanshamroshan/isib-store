@@ -19,12 +19,11 @@ class CreateOrderAction
         return Order::query()->create([
             'user_id' => $user->id,
             'product_id' => $product->id,
-            // Snapshot current catalog price onto the order.
-            'amount' => $product->price,
+            'amount' => $product->price, // price snapshot at checkout
             'status' => OrderStatus::Pending,
             'payment_status' => OrderPaymentStatus::Pending,
             'delivery_status' => OrderDeliveryStatus::Pending,
-            // Stored to enforce uniqueness.
+            // DB unique on this column is the final duplicate guard.
             'idempotency_key' => $idempotencyKey,
         ]);
     }

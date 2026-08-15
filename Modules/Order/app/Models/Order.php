@@ -3,6 +3,7 @@
 namespace Modules\Order\Models;
 
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\UsePolicy;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -12,6 +13,7 @@ use Modules\Order\Database\Factories\OrderFactory;
 use Modules\Order\Enums\OrderDeliveryStatus;
 use Modules\Order\Enums\OrderPaymentStatus;
 use Modules\Order\Enums\OrderStatus;
+use Modules\Order\Policies\OrderPolicy;
 use Modules\Payment\Models\Payment;
 use Modules\Product\Models\Product;
 use Modules\User\Models\User;
@@ -25,6 +27,7 @@ use Modules\User\Models\User;
     'delivery_status',
     'idempotency_key',
 ])]
+#[UsePolicy(OrderPolicy::class)]
 class Order extends Model
 {
     use HasFactory;

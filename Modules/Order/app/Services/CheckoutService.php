@@ -2,8 +2,11 @@
 
 namespace Modules\Order\Services;
 
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Modules\Order\Actions\CreateOrderAction;
+use Modules\Order\Exceptions\IdempotencyConflictException;
 use Modules\Order\Exceptions\InsufficientStockException;
 use Modules\Order\Models\Order;
 use Modules\Product\Models\Product;
@@ -17,13 +20,8 @@ class CheckoutService
     ) {}
 
     /**
-     * Reserve one unit of inventory and create a pending order.
-     *
-     * Keeps product load, stock check, and decrement in one place so
-     * locking, idempotency short-circuit, and payment can plug in later
-     * without reshaping this orchestration.
-     *
      * @throws InsufficientStockException
+     * @throws IdempotencyConflictException
      * @throws Throwable
      */
     public function checkout(
@@ -31,47 +29,76 @@ class CheckoutService
         int $productId,
         ?string $idempotencyKey = null,
     ): Order {
-        // Transaction + row lock keep order creation and stock decrease atomic.
-        return DB::transaction(function () use ($user, $productId, $idempotencyKey): Order {
-            $product = $this->findProductForUpdate($productId);
+        // Idempotency: retries must not create a second order.
+        if ($order = $this->findIdempotentOrder($idempotencyKey, $user, $productId)) {
+            return $order;
+        }
 
-            $this->ensureStockIsAvailable($product);
+        try {
+            // Transaction + row lock keep order + stock decrease atomic.
+            return DB::transaction(function () use ($user, $productId, $idempotencyKey): Order {
+                // Re-check before touching stock; unique index remains the final guard.
+                if ($order = $this->findIdempotentOrder($idempotencyKey, $user, $productId)) {
+                    return $order;
+                }
 
-            $order = $this->createOrder->handle(
-                user: $user,
-                product: $product,
-                idempotencyKey: $idempotencyKey,
-            );
+                $product = $this->lockProduct($productId);
+                $this->ensureInStock($product);
 
-            $this->decreaseStock($product);
+                $order = $this->createOrder->handle($user, $product, $idempotencyKey);
+                $product->decrement('stock');
 
-            return $order->load(['product', 'user']);
-        });
+                return $order;
+            });
+        } catch (UniqueConstraintViolationException $exception) {
+            // DB unique won the race — return the winner's order.
+            return $this->findIdempotentOrder($idempotencyKey, $user, $productId)
+                ?? throw $exception;
+        }
     }
 
-    private function findProductForUpdate(int $productId): Product
+    /**
+     * @throws IdempotencyConflictException
+     */
+    private function findIdempotentOrder(
+        ?string $idempotencyKey,
+        User $user,
+        int $productId,
+    ): ?Order {
+        if ($idempotencyKey === null) {
+            return null;
+        }
+
+        $order = Order::query()->where('idempotency_key', $idempotencyKey)->first();
+
+        if ($order === null) {
+            return null;
+        }
+
+        // Ownership → Policy (403). Payload mismatch → idempotency conflict (409).
+        Gate::forUser($user)->authorize('view', $order);
+
+        if ($order->product_id !== $productId) {
+            throw IdempotencyConflictException::mismatchedPayload($idempotencyKey);
+        }
+
+        return $order;
+    }
+
+    private function lockProduct(int $productId): Product
     {
-        // lockForUpdate: concurrent checkouts serialize on this product row.
-        // Inventory correctness > throughput for limited digital stock (last-item races).
-        return Product::query()
-            ->whereKey($productId)
-            ->lockForUpdate()
-            ->firstOrFail();
+        // lockForUpdate: serialize last-item races; correctness > throughput.
+        return Product::query()->whereKey($productId)->lockForUpdate()->firstOrFail();
     }
 
     /**
      * @throws InsufficientStockException
      */
-    private function ensureStockIsAvailable(Product $product): void
+    private function ensureInStock(Product $product): void
     {
-        // Check only after the row lock — a pre-lock read can see stale stock.
+        // Check only after the row lock.
         if ($product->stock < 1) {
             throw InsufficientStockException::forProduct($product);
         }
-    }
-
-    private function decreaseStock(Product $product): void
-    {
-        $product->decrement('stock');
     }
 }
