@@ -114,6 +114,60 @@ Modules/Order/
 
 No repository layer, CQRS, or event sourcing — boundaries first, complexity later.
 
+### Database schema (domain)
+
+| Table | Module | Notes |
+| --- | --- | --- |
+| `users` | app (Laravel) | Existing auth users |
+| `products` | Product | `name`, `price`, `stock` |
+| `orders` | Order | Separate `status` / `payment_status` / `delivery_status`; unique `idempotency_key` |
+| `payments` | Payment | Gateway lifecycle; unique `transaction_id` |
+| `delivery_attempts` | Delivery | Retry history; unique `(order_id, attempt_number)` |
+
+#### Column decisions
+
+**`products.price` — `decimal(12,2)`**  
+Readable for the assignment. Stock safety comes from DB locking at checkout later, not from money-type tricks.
+
+**`orders.amount` — snapshot**  
+Stores price at checkout. Order totals must not change if `products.price` changes later.
+
+**`orders.status` / `payment_status` / `delivery_status`**  
+Three lifecycles on purpose. Gateway can succeed while delivery fails; one column cannot model that cleanly.
+
+**`orders.idempotency_key` — nullable unique**  
+Client sends the key. Unique constraint is the last line of defense against duplicate checkouts (not app checks alone).
+
+**`payments.transaction_id` — nullable unique**  
+Same gateway id must not create two payment rows when webhooks retry.
+
+**`payments.gateway_response` — JSON denormalization**  
+Keeps a copy of the gateway payload on the payment row for audit/debug. Avoids extra “payload” tables; never return this raw to clients.
+
+**`delivery_attempts` — unique `(order_id, attempt_number)`**  
+One row per try. Retry history stays queryable without overwriting the previous attempt.
+
+#### Indexing (gist)
+
+| Index | Why |
+| --- | --- |
+| `products.stock`, `products.name` | Low-stock / catalog filters |
+| FK indexes (`user_id`, `product_id`, `order_id`) | Joins + ownership lookups |
+| `orders.status`, `payment_status`, `delivery_status` | Admin/ops filters by lifecycle |
+| `(orders.user_id, created_at)` | “My orders” newest-first |
+| `(orders.status, created_at)` | Ops queues (pending list) |
+| unique `idempotency_key` | Duplicate checkout guard |
+| unique `transaction_id` | Idempotent webhook ingest |
+| `(payments.order_id, status)` | Payment history for one order |
+| unique `(order_id, attempt_number)` | Safe retry sequencing |
+| `delivery_attempts.status` | Failed-delivery dashboards |
+
+```bash
+php artisan migrate:fresh
+php artisan migrate:status
+php artisan test --compact --filter=DatabaseSchema
+```
+
 Verify:
 
 ```bash
