@@ -251,6 +251,12 @@ Product::query()->whereKey($id)->lockForUpdate()->firstOrFail();
 
 Trade-off accepted: under many concurrent buyers of the *same* product, requests queue. Correct inventory beats max throughput.
 
+```bash
+php artisan test --compact --filter=Oversell
+```
+
+`OversellPreventionTest` proves stock = 1 → only one order, stock never negative. Default phpunit uses sqlite `:memory:` (weak `FOR UPDATE`); the suite uses a reliable multi-buyer contention simulation through `CheckoutService`.
+
 Verify:
 
 ```bash
