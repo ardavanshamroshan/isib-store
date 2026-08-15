@@ -27,12 +27,8 @@ use Modules\User\Models\User;
 ])]
 class Order extends Model
 {
-    /** @use HasFactory<OrderFactory> */
     use HasFactory;
 
-    /**
-     * @return array<string, string>
-     */
     protected function casts(): array
     {
         return [

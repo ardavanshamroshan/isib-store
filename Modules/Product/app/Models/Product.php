@@ -12,12 +12,8 @@ use Modules\Product\Database\Factories\ProductFactory;
 #[Fillable(['name', 'price', 'stock'])]
 class Product extends Model
 {
-    /** @use HasFactory<ProductFactory> */
     use HasFactory;
 
-    /**
-     * @return array<string, string>
-     */
     protected function casts(): array
     {
         return [

@@ -18,12 +18,8 @@ use Modules\Payment\Enums\PaymentStatus;
 ])]
 class Payment extends Model
 {
-    /** @use HasFactory<PaymentFactory> */
     use HasFactory;
 
-    /**
-     * @return array<string, string>
-     */
     protected function casts(): array
     {
         return [

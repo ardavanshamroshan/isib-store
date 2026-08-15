@@ -18,12 +18,8 @@ use Modules\Order\Models\Order;
 ])]
 class DeliveryAttempt extends Model
 {
-    /** @use HasFactory<DeliveryAttemptFactory> */
     use HasFactory;
 
-    /**
-     * @return array<string, string>
-     */
     protected function casts(): array
     {
         return [
