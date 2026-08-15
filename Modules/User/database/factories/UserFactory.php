@@ -44,6 +44,16 @@ class UserFactory extends Factory
     }
 
     /**
+     * Indicate that the user may access the admin panel.
+     */
+    public function admin(): static
+    {
+        return $this->state(fn (array $attributes): array => [
+            'is_admin' => true,
+        ]);
+    }
+
+    /**
      * Indicate that the model has two-factor authentication configured.
      */
     public function withTwoFactor(): static

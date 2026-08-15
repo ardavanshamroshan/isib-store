@@ -8,8 +8,40 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+@font-face {
+    font-family: 'Vazirmatn';
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url('/fonts/vazirmatn/Vazirmatn-Regular.woff2') format('woff2');
+}
+
+@font-face {
+    font-family: 'Vazirmatn';
+    font-style: normal;
+    font-weight: 500;
+    font-display: swap;
+    src: url('/fonts/vazirmatn/Vazirmatn-Medium.woff2') format('woff2');
+}
+
+@font-face {
+    font-family: 'Vazirmatn';
+    font-style: normal;
+    font-weight: 600;
+    font-display: swap;
+    src: url('/fonts/vazirmatn/Vazirmatn-SemiBold.woff2') format('woff2');
+}
+
+@font-face {
+    font-family: 'Vazirmatn';
+    font-style: normal;
+    font-weight: 700;
+    font-display: swap;
+    src: url('/fonts/vazirmatn/Vazirmatn-Bold.woff2') format('woff2');
+}
+
 @theme {
-    --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
+    --font-sans: 'Vazirmatn', 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
 
     --color-zinc-50: #fafafa;
     --color-zinc-100: #f5f5f5;
@@ -23,16 +55,27 @@
     --color-zinc-900: #171717;
     --color-zinc-950: #0a0a0a;
 
-    --color-accent: var(--color-neutral-800);
-    --color-accent-content: var(--color-neutral-800);
+    --color-brand-50: #e8fbf1;
+    --color-brand-100: #c6f5dd;
+    --color-brand-200: #8deabd;
+    --color-brand-300: #4ade9a;
+    --color-brand-400: #17d17c;
+    --color-brand-500: #00c760;
+    --color-brand-600: #00a352;
+    --color-brand-700: #008443;
+    --color-brand-800: #016736;
+    --color-brand-900: #04552e;
+
+    --color-accent: var(--color-brand-500);
+    --color-accent-content: var(--color-brand-600);
     --color-accent-foreground: var(--color-white);
 }
 
 @layer theme {
     .dark {
-        --color-accent: var(--color-white);
-        --color-accent-content: var(--color-white);
-        --color-accent-foreground: var(--color-neutral-800);
+        --color-accent: var(--color-brand-600);
+        --color-accent-content: var(--color-brand-400);
+        --color-accent-foreground: var(--color-white);
     }
 }
 
@@ -44,6 +87,37 @@
     ::backdrop,
     ::file-selector-button {
         border-color: var(--color-gray-200, currentColor);
+    }
+
+    [dir='rtl'] {
+        letter-spacing: 0;
+    }
+
+    /* Persian digits and Latin identifiers should stay legible next to each other. */
+    [dir='rtl'] .font-mono {
+        direction: ltr;
+        unicode-bidi: embed;
+        text-align: start;
+    }
+}
+
+@keyframes dock-marquee {
+    from {
+        transform: translateX(0);
+    }
+
+    to {
+        transform: translateX(-50%);
+    }
+}
+
+.dock-marquee {
+    animation: dock-marquee 80s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .dock-marquee {
+        animation: none;
     }
 }
 
@@ -60,7 +134,3 @@ textarea:focus[data-flux-control],
 select:focus[data-flux-control] {
     @apply outline-hidden ring-2 ring-accent ring-offset-2 ring-offset-accent-foreground;
 }
-
-/* \[:where(&)\]:size-4 {
-    @apply size-4;
-} */

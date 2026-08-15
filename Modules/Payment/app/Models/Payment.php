@@ -3,12 +3,14 @@
 namespace Modules\Payment\Models;
 
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\UsePolicy;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Modules\Order\Models\Order;
 use Modules\Payment\Database\Factories\PaymentFactory;
 use Modules\Payment\Enums\PaymentStatus;
+use Modules\Payment\Policies\PaymentPolicy;
 
 #[Fillable([
     'order_id',
@@ -16,6 +18,7 @@ use Modules\Payment\Enums\PaymentStatus;
     'status',
     'gateway_response',
 ])]
+#[UsePolicy(PaymentPolicy::class)]
 class Payment extends Model
 {
     use HasFactory;
