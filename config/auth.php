@@ -1,7 +1,5 @@
 <?php
 
-use App\Models\User;
-
 return [
 
     /*
@@ -64,7 +62,9 @@ return [
     'providers' => [
         'users' => [
             'driver' => 'eloquent',
-            'model' => env('AUTH_MODEL', User::class),
+
+            // Dynamic model import from .env (see AUTH_MODEL in README / .env.example). Default: \App\Models\User
+            'model' => env('AUTH_MODEL', \Modules\User\Models\User::class),
         ],
 
         // 'users' => [

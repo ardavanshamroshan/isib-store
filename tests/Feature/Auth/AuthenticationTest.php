@@ -1,7 +1,7 @@
 <?php
 
-use App\Models\User;
 use Laravel\Fortify\Features;
+use Modules\User\Models\User;
 
 test('login screen can be rendered', function () {
     $response = $this->get(route('login'));

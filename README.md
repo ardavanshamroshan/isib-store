@@ -40,6 +40,7 @@ php artisan key:generate
 #    QUEUE_CONNECTION=redis
 #    CACHE_STORE=redis
 #    REDIS_HOST=127.0.0.1
+#    AUTH_MODEL=Modules\User\Models\User
 
 # 3. Start Redis (example via Homebrew)
 brew services start redis
@@ -118,7 +119,7 @@ No repository layer, CQRS, or event sourcing — boundaries first, complexity la
 
 | Table | Module | Notes |
 | --- | --- | --- |
-| `users` | app (Laravel) | Existing auth users |
+| `users` | User | Auth identity (`Modules\User\Models\User`) |
 | `products` | Product | `name`, `price`, `stock` |
 | `orders` | Order | Separate `status` / `payment_status` / `delivery_status`; unique `idempotency_key` |
 | `payments` | Payment | Gateway lifecycle; unique `transaction_id` |
@@ -166,6 +167,32 @@ One row per try. Retry history stays queryable without overwriting the previous 
 php artisan migrate:fresh
 php artisan migrate:status
 php artisan test --compact --filter=DatabaseSchema
+```
+
+#### Domain models
+
+| Model | Module | Relations |
+| --- | --- | --- |
+| `Product` | Product | `hasMany` Order |
+| `User` | User | `hasMany` Order (auth model via `AUTH_MODEL`) |
+| `Order` | Order | `belongsTo` User/Product; `hasMany` Payment, DeliveryAttempt |
+| `Payment` | Payment | `belongsTo` Order |
+| `DeliveryAttempt` | Delivery | `belongsTo` Order |
+
+Enums: `OrderStatus`, `OrderPaymentStatus`, `OrderDeliveryStatus`, `PaymentStatus`, `DeliveryAttemptStatus`.
+
+**Auth model binding:** `config/auth.php` reads the Eloquent user class from `.env` (`AUTH_MODEL`). After moving User into the module, set:
+
+```env
+AUTH_MODEL=Modules\User\Models\User
+```
+
+Do not leave the old `App\Models\User` value — that class no longer exists.
+
+Business rules stay out of models — Services/Actions later.
+
+```bash
+php artisan test --compact --filter=DomainModels
 ```
 
 Verify:
