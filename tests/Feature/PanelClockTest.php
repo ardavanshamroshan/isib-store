@@ -44,7 +44,7 @@ test('the panel heading keeps only the fingerprint mark', function () {
         ->assertOk()
         ->getContent();
 
-    $heading = str($content)->before('پنل فروش اپل آیدی')->after('data-flux-main')->value();
+    $heading = str($content)->before('مجموع سفارش‌ها')->after('data-flux-main')->value();
 
     expect($heading)->not->toContain('/img/apple-logo.svg');
 });

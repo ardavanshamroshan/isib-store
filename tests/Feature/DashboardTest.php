@@ -21,5 +21,6 @@ test('admins can visit the dashboard', function () {
     $this->actingAs($admin)
         ->get(route('dashboard'))
         ->assertOk()
-        ->assertSee('موجودی کم');
+        ->assertSee('کل سفارش‌ها')
+        ->assertSee('تحویل‌های ناموفق');
 });

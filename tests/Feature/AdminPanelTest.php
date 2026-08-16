@@ -1,6 +1,9 @@
 <?php
 
+use Livewire\Livewire;
 use Modules\Delivery\Models\DeliveryAttempt;
+use Modules\Order\Enums\OrderPaymentStatus;
+use Modules\Order\Enums\OrderStatus;
 use Modules\Order\Models\Order;
 use Modules\Payment\Models\Payment;
 use Modules\Product\Models\Product;
@@ -43,7 +46,9 @@ test('admins can visit admin panel pages', function () {
     $this->get(route('dashboard'))
         ->assertOk()
         ->assertSee('پنل مدیریت')
-        ->assertSee('موجودی کم');
+        ->assertSee('کل سفارش‌ها')
+        ->assertSee('سفارش‌های در انتظار')
+        ->assertSee('تحویل‌های ناموفق');
 
     $this->get(route('admin.products'))
         ->assertOk()
@@ -183,4 +188,58 @@ test('customers cannot list orders in admin but can view their own', function ()
     expect($customer->can('viewAny', Order::class))->toBeFalse()
         ->and($customer->can('view', $ownOrder))->toBeTrue()
         ->and($customer->can('view', $otherOrder))->toBeFalse();
+});
+
+test('admins update product inventory from the panel', function () {
+    $admin = User::factory()->admin()->create();
+    $product = Product::factory()->create(['stock' => 3]);
+
+    Livewire::actingAs($admin)
+        ->test('pages::admin.products')
+        ->call('editStock', $product->id)
+        ->assertSet('stock', 3)
+        ->set('stock', 25)
+        ->call('saveStock')
+        ->assertHasNoErrors()
+        ->assertSet('showStockDialog', false);
+
+    expect($product->fresh()->stock)->toBe(25);
+});
+
+test('inventory update rejects negative stock', function () {
+    $admin = User::factory()->admin()->create();
+    $product = Product::factory()->create(['stock' => 3]);
+
+    Livewire::actingAs($admin)
+        ->test('pages::admin.products')
+        ->call('editStock', $product->id)
+        ->set('stock', -5)
+        ->call('saveStock')
+        ->assertHasErrors('stock');
+
+    expect($product->fresh()->stock)->toBe(3);
+});
+
+test('admins cancel an order from the panel', function () {
+    $admin = User::factory()->admin()->create();
+    $order = Order::factory()->create();
+
+    Livewire::actingAs($admin)
+        ->test('pages::admin.orders')
+        ->call('viewOrder', $order->id)
+        ->call('cancelOrder');
+
+    expect($order->fresh()->status)->toBe(OrderStatus::Cancelled);
+});
+
+test('admins refund a paid order from the panel', function () {
+    $admin = User::factory()->admin()->create();
+    $order = Order::factory()->paid()->create();
+
+    Livewire::actingAs($admin)
+        ->test('pages::admin.orders')
+        ->call('viewOrder', $order->id)
+        ->call('refundOrder');
+
+    expect($order->fresh()->payment_status)->toBe(OrderPaymentStatus::Refunded);
 });
