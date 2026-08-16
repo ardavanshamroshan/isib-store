@@ -1,5 +1,6 @@
 <?php
 
+use Illuminate\Support\Facades\DB;
 use Modules\Delivery\Enums\DeliveryAttemptStatus;
 use Modules\Delivery\Jobs\DeliverOrderJob;
 use Modules\Delivery\Models\DeliveryAttempt;
@@ -8,10 +9,12 @@ use Modules\Order\Enums\OrderDeliveryStatus;
 use Modules\Order\Models\Order;
 use RuntimeException;
 
-test('delivery job has three tries and exponential backoff', function () {
+test('delivery job has three tries, max exceptions, and exponential backoff', function () {
     $job = new DeliverOrderJob(1);
 
     expect($job->tries)->toBe(3)
+        ->and($job->maxExceptions)->toBe(3)
+        ->and($job->timeout)->toBe(60)
         ->and($job->backoff())->toBe([1, 5, 15]);
 });
 
@@ -88,4 +91,90 @@ test('already delivered orders are skipped', function () {
     (new DeliverOrderJob($order->id))->handle(app(SimulatedAccountDeliveryService::class));
 
     expect(DeliveryAttempt::query()->where('order_id', $order->id)->count())->toBe(0);
+});
+
+test('forced failures retry with backoff then terminal failed state and failed_jobs row', function () {
+    config(['queue.default' => 'database']);
+
+    $order = Order::factory()->create([
+        'delivery_status' => OrderDeliveryStatus::Processing,
+    ]);
+
+    $this->mock(SimulatedAccountDeliveryService::class, function ($mock) {
+        $mock->shouldReceive('deliver')
+            ->times(3)
+            ->andThrow(new RuntimeException('Simulated delivery provider unavailable.'));
+    });
+
+    DeliverOrderJob::dispatch($order->id);
+
+    $this->artisan('queue:work', [
+        'connection' => 'database',
+        '--once' => true,
+    ])->assertSuccessful();
+
+    $this->travel(2)->seconds();
+
+    $this->artisan('queue:work', [
+        'connection' => 'database',
+        '--once' => true,
+    ])->assertSuccessful();
+
+    $this->travel(6)->seconds();
+
+    $this->artisan('queue:work', [
+        'connection' => 'database',
+        '--once' => true,
+    ])->assertSuccessful();
+
+    expect($order->fresh()->delivery_status)->toBe(OrderDeliveryStatus::Failed)
+        ->and(DeliveryAttempt::query()->where('order_id', $order->id)->count())->toBe(3)
+        ->and(DeliveryAttempt::query()->where('order_id', $order->id)->where('status', DeliveryAttemptStatus::Failed)->count())->toBe(3)
+        ->and(DB::table('jobs')->count())->toBe(0)
+        ->and(DB::table('failed_jobs')->count())->toBe(1);
+});
+
+test('transient failure then success delivers without infinite retries', function () {
+    config(['queue.default' => 'database']);
+
+    $order = Order::factory()->create([
+        'delivery_status' => OrderDeliveryStatus::Processing,
+    ]);
+
+    $this->mock(SimulatedAccountDeliveryService::class, function ($mock) use ($order) {
+        $mock->shouldReceive('deliver')
+            ->twice()
+            ->andReturnUsing(function () use ($order) {
+                static $calls = 0;
+                $calls++;
+
+                if ($calls === 1) {
+                    throw new RuntimeException('Simulated delivery provider unavailable.');
+                }
+
+                return [
+                    'username' => 'apple_id_'.$order->id.'@example.test',
+                    'password' => 'recovered',
+                ];
+            });
+    });
+
+    DeliverOrderJob::dispatch($order->id);
+
+    $this->artisan('queue:work', [
+        'connection' => 'database',
+        '--once' => true,
+    ])->assertSuccessful();
+
+    $this->travel(2)->seconds();
+
+    $this->artisan('queue:work', [
+        'connection' => 'database',
+        '--once' => true,
+    ])->assertSuccessful();
+
+    expect($order->fresh()->delivery_status)->toBe(OrderDeliveryStatus::Delivered)
+        ->and(DeliveryAttempt::query()->where('order_id', $order->id)->count())->toBe(2)
+        ->and(DB::table('jobs')->count())->toBe(0)
+        ->and(DB::table('failed_jobs')->count())->toBe(0);
 });

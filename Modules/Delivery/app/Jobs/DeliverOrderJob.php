@@ -32,13 +32,22 @@ class DeliverOrderJob implements ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
+    /** Hard cap — never retry forever even if the worker passes a higher --tries. */
     public int $tries = 3;
+
+    /** Same ceiling for unhandled exceptions (guards against infinite release loops). */
+    public int $maxExceptions = 3;
+
+    /** Must stay below config queue.connections.redis.retry_after (90). */
+    public int $timeout = 60;
 
     public function __construct(
         public int $orderId,
     ) {}
 
     /**
+     * Exponential delays (seconds) between attempt 1→2, 2→3.
+     *
      * @return list<int>
      */
     public function backoff(): array
@@ -81,6 +90,11 @@ class DeliverOrderJob implements ShouldQueue
         }
     }
 
+    /**
+     * Invoked once when the queue marks the job permanently failed
+     * (after $tries / $maxExceptions). Also leaves a row in `failed_jobs`
+     * for ops visibility via `php artisan queue:failed`.
+     */
     public function failed(?Throwable $exception): void
     {
         Order::query()->whereKey($this->orderId)->update([

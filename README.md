@@ -375,8 +375,20 @@ After a successful payment webhook, `DeliverOrderJob` is **dispatched** (not run
 | Provider | `SimulatedAccountDeliveryService` — ~200ms latency, ~30% random failure |
 | Tries | 3 |
 | Backoff | `[1, 5, 15]` seconds (exponential) |
-| Exhausted | `failed()` → `orders.delivery_status = failed` |
+| Exhausted | `failed()` → `orders.delivery_status = failed` + row in `failed_jobs` |
+| Caps | `$tries = 3`, `$maxExceptions = 3`, `$timeout = 60` (&lt; Redis `retry_after` 90) |
 | Horizon | **Not installed** — use `queue:work` / `queue:failed` for local ops |
+
+**Retry strategy:** provider throws → attempt row (`failed`) → job released with backoff → up to 3 attempts → `failed()` sets order `delivery_status=failed` and Laravel stores the payload in `failed_jobs`. No infinite loop: hard `$tries` / `$maxExceptions`.
+
+**Failed job visibility (no Horizon):**
+
+```bash
+php artisan queue:failed          # list failed_jobs
+php artisan queue:failed --id=…   # inspect one
+php artisan queue:retry all       # re-queue
+php artisan queue:flush           # discard (careful)
+```
 
 **Sync vs async:** Sync would call the provider inside the webhook HTTP request. Async puts work on Redis and lets a worker process it later — HTTP stays fast and failures retry without blocking the gateway.
 
@@ -398,7 +410,7 @@ php artisan queue:retry all
 1. Start a worker: `php artisan queue:work redis`
 2. Fire a signed success webhook for a paid order
 3. Watch worker: ~30% of attempts throw; Laravel retries with backoff
-4. After 3 exhausted failures → order `delivery_status=failed`, rows in `delivery_attempts`
+4. After 3 exhausted failures → order `delivery_status=failed`, rows in `delivery_attempts`, row in `failed_jobs`
 5. Or force fail in tests by mocking `SimulatedAccountDeliveryService`
 
 ```bash
@@ -407,11 +419,13 @@ php artisan test --compact --filter=DeliverOrderJob
 
 **Checklist**
 
-- [ ] Webhook HTTP does not wait on delivery (`Bus::fake` / response returns while job queued)
-- [ ] Success path → `delivered` + succeeded `delivery_attempts` row
-- [ ] Throw path → attempt recorded, exception rethrown for retry
-- [ ] `failed()` after exhaustion → `delivery_status=failed`
-- [ ] Already-delivered orders are no-ops
+- [x] Webhook HTTP does not wait on delivery (`Bus::fake` / response returns while job queued)
+- [x] Success path → `delivered` + succeeded `delivery_attempts` row
+- [x] Throw path → attempt recorded, exception rethrown for retry
+- [x] `failed()` after exhaustion → `delivery_status=failed`
+- [x] Already-delivered orders are no-ops
+- [x] Forced 3 failures → `failed_jobs` + empty `jobs` table (no infinite retry)
+- [x] Transient fail then success → delivered without looping forever
 
 Verify:
 
