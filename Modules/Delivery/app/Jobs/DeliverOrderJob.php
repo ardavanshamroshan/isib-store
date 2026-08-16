@@ -2,6 +2,7 @@
 
 namespace Modules\Delivery\Jobs;
 
+use App\Support\BusinessEventLogger;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -55,13 +56,20 @@ class DeliverOrderJob implements ShouldQueue
         return [1, 5, 15];
     }
 
-    public function handle(SimulatedAccountDeliveryService $delivery): void
+    public function handle(SimulatedAccountDeliveryService $delivery, BusinessEventLogger $events): void
     {
         $order = Order::query()->findOrFail($this->orderId);
 
         if ($order->delivery_status === OrderDeliveryStatus::Delivered) {
             return;
         }
+
+        $events->log('delivery.started', [
+            'order_id' => $order->id,
+            'user_id' => $order->user_id,
+            'attempt' => $this->attempts(),
+            'status' => $order->delivery_status->value,
+        ]);
 
         try {
             // Account payload is intentionally not persisted or logged —
@@ -77,6 +85,13 @@ class DeliverOrderJob implements ShouldQueue
 
             $order->update([
                 'delivery_status' => OrderDeliveryStatus::Delivered,
+            ]);
+
+            $events->log('delivery.completed', [
+                'order_id' => $order->id,
+                'user_id' => $order->user_id,
+                'attempt' => $this->attempts(),
+                'status' => OrderDeliveryStatus::Delivered->value,
             ]);
         } catch (Throwable $exception) {
             DeliveryAttempt::query()->create([
@@ -99,6 +114,14 @@ class DeliverOrderJob implements ShouldQueue
     {
         Order::query()->whereKey($this->orderId)->update([
             'delivery_status' => OrderDeliveryStatus::Failed,
+        ]);
+
+        $order = Order::query()->find($this->orderId);
+
+        app(BusinessEventLogger::class)->log('delivery.failed', [
+            'order_id' => $this->orderId,
+            'user_id' => $order?->user_id,
+            'status' => OrderDeliveryStatus::Failed->value,
         ]);
     }
 }

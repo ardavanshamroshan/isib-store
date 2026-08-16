@@ -1,5 +1,6 @@
 <?php
 
+use App\Support\BusinessEventLogger;
 use Illuminate\Support\Facades\DB;
 use Modules\Delivery\Enums\DeliveryAttemptStatus;
 use Modules\Delivery\Jobs\DeliverOrderJob;
@@ -34,7 +35,10 @@ test('successful delivery marks order delivered and records attempt', function (
     });
 
     $job = new DeliverOrderJob($order->id);
-    $job->handle(app(SimulatedAccountDeliveryService::class));
+    $job->handle(
+        app(SimulatedAccountDeliveryService::class),
+        app(BusinessEventLogger::class),
+    );
 
     expect($order->fresh()->delivery_status)->toBe(OrderDeliveryStatus::Delivered);
 
@@ -58,7 +62,10 @@ test('failed delivery attempt is recorded and exception is rethrown for retry', 
 
     $job = new DeliverOrderJob($order->id);
 
-    expect(fn () => $job->handle(app(SimulatedAccountDeliveryService::class)))
+    expect(fn () => $job->handle(
+        app(SimulatedAccountDeliveryService::class),
+        app(BusinessEventLogger::class),
+    ))
         ->toThrow(RuntimeException::class, 'Simulated delivery provider unavailable.');
 
     expect($order->fresh()->delivery_status)->toBe(OrderDeliveryStatus::Processing);
@@ -88,7 +95,10 @@ test('already delivered orders are skipped', function () {
         $mock->shouldNotReceive('deliver');
     });
 
-    (new DeliverOrderJob($order->id))->handle(app(SimulatedAccountDeliveryService::class));
+    (new DeliverOrderJob($order->id))->handle(
+        app(SimulatedAccountDeliveryService::class),
+        app(BusinessEventLogger::class),
+    );
 
     expect(DeliveryAttempt::query()->where('order_id', $order->id)->count())->toBe(0);
 });

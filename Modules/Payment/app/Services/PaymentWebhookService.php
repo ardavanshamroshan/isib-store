@@ -2,6 +2,7 @@
 
 namespace Modules\Payment\Services;
 
+use App\Support\BusinessEventLogger;
 use Illuminate\Support\Facades\DB;
 use Modules\Delivery\Jobs\DeliverOrderJob;
 use Modules\Order\Enums\OrderDeliveryStatus;
@@ -13,6 +14,10 @@ use Modules\Payment\Models\Payment;
 
 class PaymentWebhookService
 {
+    public function __construct(
+        private BusinessEventLogger $events,
+    ) {}
+
     /**
      * @param  array{order_id: int, transaction_id: string, status: string}  $payload
      */
@@ -49,11 +54,25 @@ class PaymentWebhookService
                 // afterCommit: job must not run against uncommitted payment/order rows.
                 // Dispatch only — never wait for delivery to finish (webhook stays fast).
                 DeliverOrderJob::dispatch($order->id)->afterCommit();
+
+                $this->events->log('payment.received', [
+                    'order_id' => $order->id,
+                    'user_id' => $order->user_id,
+                    'payment_id' => $payment->id,
+                    'status' => $payment->status->value,
+                ]);
             }
 
             if ($status === PaymentStatus::Failed) {
                 $order->update([
                     'payment_status' => OrderPaymentStatus::Failed,
+                ]);
+
+                $this->events->log('payment.failed', [
+                    'order_id' => $order->id,
+                    'user_id' => $order->user_id,
+                    'payment_id' => $payment->id,
+                    'status' => $payment->status->value,
                 ]);
             }
 

@@ -468,6 +468,36 @@ done
 php artisan test --compact --filter=ApiRateLimiting
 ```
 
+#### Structured business logging
+
+`App\Support\BusinessEventLogger` writes named events to Laravel’s log (`storage/logs/laravel.log`) with safe context only.
+
+| Event | When |
+| --- | --- |
+| `order.created` | New order insert (`CreateOrderAction`) |
+| `order.cancelled` | Cancel succeeds (`CancelOrderAction`) |
+| `payment.received` | First successful payment webhook |
+| `payment.failed` | Failed payment webhook |
+| `delivery.started` | Delivery job attempt begins |
+| `delivery.completed` | Account delivery succeeds |
+| `delivery.failed` | Retries exhausted (`failed()`) |
+
+**Never logged:** passwords, Apple ID credentials, payment secrets, HMAC signatures.
+
+Example context shape: `{ event, order_id, user_id, status, … }`.
+
+| Concept | Notes |
+| --- | --- |
+| Debug logs | Stack traces, “entered method X” — for engineers fixing bugs |
+| Business logs | Domain timeline — for ops/support (“was payment received?”) |
+| Production use | Reconstruct order lifecycle without DB archaeology |
+| Later | Ship same JSON lines to ELK / Datadog / CloudWatch — no code change beyond log channel |
+
+```bash
+php artisan test --compact --filter=BusinessEventLogging
+tail -f storage/logs/laravel.log | grep 'order.created\|payment.received\|delivery.'
+```
+
 Verify:
 
 ```bash
