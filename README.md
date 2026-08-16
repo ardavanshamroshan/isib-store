@@ -531,3 +531,21 @@ php artisan test --compact --filter=ModularArchitecture
 - **PestPHP** — feature/unit tests (`php artisan test`)
 - **Laravel Pint** — PHP style (`vendor/bin/pint`)
 - **Larastan** — static analysis (`composer run types:check`)
+
+#### Critical domain Pest suite (Prompt 16)
+
+Behavior tests (not private-method unit tests). Factories build state; HTTP/queue paths assert outcomes.
+
+| Area | Required behavior | Primary tests |
+| --- | --- | --- |
+| Checkout | Success + insufficient stock | `CriticalDomainFlowsTest`, `CheckoutServiceTest` |
+| Concurrency | No oversell on last unit | `CriticalDomainFlowsTest`, `OversellPreventionTest` |
+| Idempotency | Same key → same order | `CriticalDomainFlowsTest`, `CheckoutIdempotencyTest` |
+| Payment webhook | Bad HMAC → 401; good → pay + job | `CriticalDomainFlowsTest`, `PaymentWebhookTest` |
+| Authorization | Stranger 403; admin OK | `CriticalDomainFlowsTest`, `OrderAuthorizationTest` |
+| Delivery | Success; retries; terminal failed | `CriticalDomainFlowsTest`, `DeliverOrderJobTest` |
+
+```bash
+php artisan test --compact tests/Feature/CriticalDomainFlowsTest.php
+php artisan test --compact
+```
