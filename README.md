@@ -43,11 +43,13 @@ Laravel modular monolith: inventory-safe checkout, HMAC payment webhooks, async 
   - [Queue workers](#queue-workers)
   - [Caching](#caching)
   - [App tier](#app-tier)
+- [Written questions](#written-questions)
+  - [1. Scaling to 100,000 orders per day](#1-scaling-to-100000-orders-per-day)
+  - [2. Biggest security risk](#2-biggest-security-risk)
 - [Decisions](#decisions)
 - [Demo Accounts](#demo-accounts)
 - [Database Seeding](#database-seeding)
 - [Testing](#testing)
-- [Assignment Coverage](#assignment-coverage)
 - [API surface (quick ref)](#api-surface-quick-ref)
 
 ---
@@ -65,7 +67,8 @@ iSib is a small but production-shaped store that sells Apple IDs and app subscri
 - Care about correctness? The core is [Checkout flow](#checkout-flow), [Concurrency strategy](#concurrency-strategy) and [Idempotency design](#idempotency-design).
 - Care about money safety? Read [Payment webhook security](#payment-webhook-security) and [Security](#security).
 - Care about delivery? See [Queue architecture](#queue-architecture).
-- Thinking about growth? Read [Scaling (100k orders/day)](#scaling-100k-ordersday) and [Decisions](#decisions).
+- Care about growth or the written assignment questions? Read [Written questions](#written-questions) (short answers) and [Scaling (100k orders/day)](#scaling-100k-ordersday) / [Security](#security) (detail).
+- Thinking about trade-offs? See [Decisions](#decisions).
 
 **What the assignment asked for, and where it lives**
 
@@ -99,7 +102,7 @@ _Testing — the business-critical paths are covered by feature tests._
 
 _Documentation — setup, decisions, and the scaling & security answers._
 
-- [x] Setup, architecture decisions, scaling answer, security answer → this document
+- [x] Setup, architecture decisions, scaling answer, security answer → [Written questions](#written-questions)
 
 ---
 
@@ -486,6 +489,41 @@ At 100k/day this shape holds. Microservices become relevant when *teams* or *dep
 
 ---
 
+## Written questions
+
+Assignment written answers. The sections above are the supporting detail; these two pages are the short form.
+
+### 1. Scaling to 100,000 orders per day
+
+100,000 orders per day is about **1.2 checkouts per second** on average. Real traffic is bursty, so the system must absorb short peaks well above that without overselling or double-charging.
+
+I would keep the **modular monolith** and scale the parts that already sit behind clear boundaries:
+
+1. **App tier** — several stateless PHP nodes behind a load balancer. The API is bearer-token based, so sticky sessions are unnecessary.
+2. **Queue workers** — run more `queue:work` processes against Redis, and later split a dedicated `delivery` queue so a slow Apple-ID provider cannot starve other jobs.
+3. **Database** — checkout and webhooks stay on the primary; admin and reporting move to a read replica. Connection pooling comes before any thought of sharding. Old `orders` / `delivery_attempts` get archived or partitioned as tables grow.
+4. **Cache** — keep `products:list` for catalog browsing. Never cache stock for purchase decisions; checkout must always read the live row under `lockForUpdate`.
+
+**First bottleneck:** the **checkout row lock on a hot SKU**. Flash demand for one popular product serializes buyers on a single `products` row. That is intentional (oversell is worse than waiting), but under a spike it becomes lock wait, longer checkout latency, and 422s for losers. Secondary pressure shows up as **delivery worker lag** if webhooks succeed faster than workers can process jobs.
+
+How I would relieve that bottleneck without giving up correctness: shorter transactions (already the design), more workers and a separate delivery queue, optional per-SKU purchase rate limits for flash sales, and — only if one SKU stays extreme — a reserved-inventory or token-bucket layer in front of checkout. Microservices are not the first move; they would split the stock+order transaction and create a distributed consistency problem for modest QPS.
+
+### 2. Biggest security risk
+
+The biggest risk is a **forged or replayed payment webhook** that marks an unpaid order as paid and kicks off delivery. In this product that is worse than a normal XSS: it turns into free digital goods. The blast radius grows if `PAYMENT_WEBHOOK_SECRET` leaks, if signature checks are skipped in a misconfigured environment, or if failure callbacks are allowed to rewrite a payment that already succeeded.
+
+**Mitigation already in this codebase (and what I would harden further in production):**
+
+- Verify **HMAC-SHA256 over the raw body** with `hash_equals`, reject missing/invalid `X-Signature` with 401, and rate-limit the webhook **before** crypto work so brute-force flooding is expensive.
+- Treat paid/refunded as **terminal**: a later `failed` callback must not regress a successful payment; the order row is locked while the webhook runs.
+- Keep the secret only in env / a secrets manager, rotate it on suspicion, and **never log** the secret, the signature header, Apple ID credentials, or bearer tokens.
+- Delivery credentials belong in an **encrypted vault or one-time reveal store**, not in application logs or plain JSON columns (the simulation deliberately does not persist them).
+- Authorization stays in **policies**: customers cannot cancel/refund or read another user’s order; admin panel routes sit behind the `admin` middleware.
+
+If I had to pick one production follow-up beyond the assignment: signed webhook timestamps (reject old payloads) plus alerting when signature failures spike per IP. That closes the remaining replay window without changing the domain model.
+
+---
+
 ## Decisions
 
 | Decision | Why |
@@ -590,19 +628,6 @@ php artisan test --filter=Delivery
 # Order policies
 php artisan test --filter=Authorization
 ```
-
----
-
-## Assignment Coverage
-
-- [x] Safe checkout with database locking (`lockForUpdate` in checkout TX)
-- [x] Oversell prevention test
-- [x] Idempotency (`Idempotency-Key` + unique index + 409 on payload mismatch)
-- [x] Payment webhook HMAC validation
-- [x] Queue-based delivery (`DeliverOrderJob` after commit)
-- [x] Retry strategy (3 tries, exponential backoff `[1, 5, 15]`)
-- [x] Authorization policies (`OrderPolicy`)
-- [x] Automated Pest feature tests
 
 ---
 
