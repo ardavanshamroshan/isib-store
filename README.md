@@ -427,6 +427,47 @@ php artisan test --compact --filter=DeliverOrderJob
 - [x] Forced 3 failures → `failed_jobs` + empty `jobs` table (no infinite retry)
 - [x] Transient fail then success → delivered without looping forever
 
+#### Rate limiting (checkout + webhook)
+
+Laravel `RateLimiter` + `throttle:{name}` only — no extra packages. Named limiters in `AppServiceProvider`.
+
+| Endpoint | Limiter | Key | Default | Why |
+| --- | --- | --- | --- | --- |
+| `POST /api/orders/checkout` | `checkout` | auth user id (else IP) | **10 / min** | Stops order spam / inventory lock abuse; buyer-scoped so one user cannot exhaust another’s budget |
+| `POST /api/webhooks/payment` | `payment-webhook` | IP | **60 / min** | Public URL — caps HMAC brute-force / flood; higher than checkout so a real gateway can retry bursts |
+
+**Why limits differ:** Checkout is authenticated and expensive (DB locks, stock). Webhook is unauthenticated and must still accept legitimate gateway retries, but forged signatures must burn an IP budget — throttle runs **before** HMAC verify.
+
+Exceeded limit → **`429 Too Many Requests`**.
+
+```bash
+# checkout (after auth cookie/token)
+for i in $(seq 1 12); do
+  curl -s -o /dev/null -w "%{http_code}\n" -X POST "$APP_URL/api/orders/checkout" \
+    -H "Content-Type: application/json" -H "Idempotency-Key: rl-$i" \
+    -H "Cookie: …" -d '{"product_id":1}'
+done
+# expect … 201/200 then 429
+
+# webhook flood (invalid sig still counts)
+for i in $(seq 1 65); do
+  curl -s -o /dev/null -w "%{http_code}\n" -X POST "$APP_URL/api/webhooks/payment" \
+    -H "Content-Type: application/json" -H "X-Signature: guess-$i" \
+    -d '{"order_id":1,"transaction_id":"x","status":"succeeded"}'
+done
+# expect 401s then 429
+```
+
+| Concept | Notes |
+| --- | --- |
+| AuthN vs rate limit | AuthN = who you are; rate limit = how often you may call — even valid users/IPs get 429 |
+| Production value | Blunts credential stuffing on webhooks, checkout bots, accidental retry storms |
+| Monitor after deploy | 429 rate by route, false positives from NAT/gateway IPs, checkout success vs throttle ratio |
+
+```bash
+php artisan test --compact --filter=ApiRateLimiting
+```
+
 Verify:
 
 ```bash

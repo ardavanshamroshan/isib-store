@@ -7,7 +7,10 @@ use Modules\Order\Http\Controllers\OrderController;
 Route::middleware('auth')
     ->prefix('orders')
     ->group(function () {
-        Route::post('/checkout', [CheckoutController::class, 'store'])->name('orders.checkout.store');
+        // throttle before handler: abuse / flood must not burn stock locks.
+        Route::post('/checkout', [CheckoutController::class, 'store'])
+            ->middleware('throttle:checkout')
+            ->name('orders.checkout.store');
 
         Route::controller(OrderController::class)
             ->group(function () {
