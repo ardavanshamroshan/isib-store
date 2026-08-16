@@ -5,44 +5,34 @@ namespace Modules\User\Database\Seeders;
 use Illuminate\Database\Seeder;
 use Modules\User\Models\User;
 
+/**
+ * Demo accounts for local panels and API exercises.
+ *
+ * Authorization is the existing `is_admin` flag (OrderPolicy::before), not a
+ * separate roles package. Password for every seeded user: `password`.
+ */
 class UserDatabaseSeeder extends Seeder
 {
-    /**
-     * Run the database seeds.
-     */
     public function run(): void
     {
-        $this->seedAdmin();
-        $this->seedCustomer();
-    }
-
-    /**
-     * Administrator with access to /dashboard.
-     */
-    protected function seedAdmin(): void
-    {
-        if (User::query()->where('email', 'admin@example.com')->exists()) {
-            return;
-        }
-
         User::factory()->admin()->create([
-            'name' => 'Admin User',
-            'email' => 'admin@example.com',
+            'name' => 'iSib Admin',
+            'email' => 'admin@isib.test',
         ]);
-    }
-
-    /**
-     * Regular customer without admin panel access.
-     */
-    protected function seedCustomer(): void
-    {
-        if (User::query()->where('email', 'user@example.com')->exists()) {
-            return;
-        }
 
         User::factory()->create([
-            'name' => 'Customer User',
-            'email' => 'user@example.com',
+            'name' => 'Customer One',
+            'email' => 'customer1@isib.test',
+        ]);
+
+        User::factory()->create([
+            'name' => 'Customer Two',
+            'email' => 'customer2@isib.test',
+        ]);
+
+        User::factory()->create([
+            'name' => 'Customer Three',
+            'email' => 'customer3@isib.test',
         ]);
     }
 }

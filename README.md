@@ -43,7 +43,10 @@ Laravel modular monolith: inventory-safe checkout, HMAC payment webhooks, async 
   - [Caching](#caching)
   - [App tier](#app-tier)
 - [Decisions](#decisions)
+- [Demo Accounts](#demo-accounts)
+- [Database Seeding](#database-seeding)
 - [Testing](#testing)
+- [Assignment Coverage](#assignment-coverage)
 - [API surface (quick ref)](#api-surface-quick-ref)
 
 ---
@@ -60,7 +63,7 @@ php artisan key:generate
 brew services start redis   # or equivalent
 redis-cli ping              # PONG
 
-php artisan migrate
+php artisan migrate:fresh --seed
 npm install && npm run build
 
 # Local: Herd → https://isib.test  |  or php artisan serve
@@ -71,7 +74,7 @@ Verify:
 
 ```bash
 php artisan about           # Cache=redis, Queue=redis
-php artisan test --compact
+php artisan test
 vendor/bin/pint --test
 ```
 
@@ -447,28 +450,107 @@ At 100k/day this shape holds. Microservices become relevant when *teams* or *dep
 
 ---
 
-## Testing
+## Demo Accounts
 
-Pest feature tests assert behavior (HTTP, policies, jobs), not private methods.
+Seeded users (password for all: `password`):
 
-| Area | Coverage | Filter / file |
+| Role | Email | Access |
 | --- | --- | --- |
-| Checkout | Success, insufficient stock | `CheckoutService`, `CriticalDomainFlows` |
-| Concurrency | No oversell | `Oversell` |
-| Idempotency | Same key → same order | `CheckoutIdempotency` |
-| Webhook | Bad HMAC → 401; good → pay + job | `PaymentWebhook` |
-| AuthZ | Stranger 403; admin OK | `OrderAuthorization` |
-| Delivery | Success, retries, terminal fail | `DeliverOrderJob` |
-| Rate limits | 429 on checkout / webhook | `ApiRateLimiting` |
-| Cache | List cache + invalidation | `ProductCatalogCache` |
-| API auth | Sanctum token issue/revoke | `ApiTokenAuth` |
-| Admin | Stats, stock edit, cancel/refund | `AdminPanel` |
-| OpenAPI | `/api/v1` only, bearer scheme | `ApiDocumentation` |
+| Admin | `admin@isib.test` | Admin panel (`/dashboard`), any-order Policy abilities via `is_admin` |
+| Customer | `customer1@isib.test` | Own orders only |
+| Customer | `customer2@isib.test` | Own orders only |
+| Customer | `customer3@isib.test` | Own orders only |
+
+Authorization uses the existing `is_admin` flag (`OrderPolicy::before`) — not a separate roles package.
+
+---
+
+## Database Seeding
+
+Reset the local database and load the demo catalog/history:
 
 ```bash
-php artisan test --compact
-php artisan test --compact tests/Feature/CriticalDomainFlowsTest.php
+php artisan migrate:fresh --seed
 ```
+
+Or seed alone (empty tables expected):
+
+```bash
+php artisan db:seed
+```
+
+What you get:
+
+| Domain | Examples |
+| --- | --- |
+| Products | Apple ID Premium (stocked), Developer Account, App Subscription (low stock), Legacy Family Share (out of stock) |
+| Orders | pending, paid/processing, completed, delivery-failed, cancelled, payment-failed — across customers |
+| Payments | succeeded + failed gateway rows |
+| Delivery | successful attempt after a transient failure; three exhausted retries |
+
+---
+
+## Testing
+
+### Strategy
+
+Pest feature tests cover **assignment business behavior** only: HTTP + domain services + policies + jobs. No private-method unit tests, no framework scaffolding coverage, no admin UI smoke tests.
+
+Why these scenarios matter: they are the money/inventory paths — oversell, double-charge via retries, forged webhooks, stuck deliveries, and cross-customer data leaks.
+
+### Layout
+
+```text
+tests/Feature/
+├── Checkout/
+│   ├── SuccessfulCheckoutTest.php
+│   ├── OversellPreventionTest.php
+│   └── IdempotencyTest.php
+├── Payment/
+│   └── WebhookValidationTest.php
+├── Delivery/
+│   └── DeliveryJobTest.php
+└── Authorization/
+    └── OrderAuthorizationTest.php
+```
+
+### Commands
+
+```bash
+# All assignment tests
+php artisan test
+
+# Checkout (success + stock rejection)
+php artisan test --filter=Checkout
+
+# Oversell prevention
+php artisan test --filter=Oversell
+
+# Idempotency
+php artisan test --filter=Idempotency
+
+# Payment webhook HMAC
+php artisan test --filter=Webhook
+
+# Async delivery + retries
+php artisan test --filter=Delivery
+
+# Order policies
+php artisan test --filter=Authorization
+```
+
+---
+
+## Assignment Coverage
+
+- [x] Safe checkout with database locking (`lockForUpdate` in checkout TX)
+- [x] Oversell prevention test
+- [x] Idempotency (`Idempotency-Key` + unique index + 409 on payload mismatch)
+- [x] Payment webhook HMAC validation
+- [x] Queue-based delivery (`DeliverOrderJob` after commit)
+- [x] Retry strategy (3 tries, exponential backoff `[1, 5, 15]`)
+- [x] Authorization policies (`OrderPolicy`)
+- [x] Automated Pest feature tests
 
 ---
 

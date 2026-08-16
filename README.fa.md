@@ -35,7 +35,10 @@
 - [امنیت](#امنیت)
 - [مقیاس‌پذیری](#مقیاسپذیری-۱۰۰-هزار-سفارش-در-روز)
 - [تصمیم‌های مهندسی](#تصمیمهای-مهندسی)
+- [حساب‌های دمو](#حسابهای-دمو)
+- [Seed پایگاه داده](#seed-پایگاه-داده)
 - [تست](#تست)
+- [پوشش تمرین](#پوشش-تمرین)
 - [سطح API](#سطح-api)
 
 ---
@@ -52,7 +55,7 @@ php artisan key:generate
 brew services start redis
 redis-cli ping              # PONG
 
-php artisan migrate
+php artisan migrate:fresh --seed
 npm install && npm run build
 
 # محلی: Herd → https://isib.test  یا  php artisan serve
@@ -63,7 +66,7 @@ composer run setup          # میان‌بر، بعد از آماده شدن .e
 
 ```bash
 php artisan about           # Cache=redis, Queue=redis
-php artisan test --compact
+php artisan test
 vendor/bin/pint --test
 ```
 
@@ -439,28 +442,90 @@ Policy قواعد را متمرکز می‌کند؛ شرط `if ($order->user_id 
 
 ---
 
-## تست
+## حساب‌های دمو
 
-تست‌های Pest رفتار را می‌سنجند (HTTP، Policy، جاب)، نه متدهای خصوصی.
+کاربران Seed شده (رمز همه: `password`):
 
-| حوزه | پوشش | فیلتر |
+| نقش | ایمیل | دسترسی |
 | --- | --- | --- |
-| خرید | موفق، کمبود موجودی | `CheckoutService`، `CriticalDomainFlows` |
-| همزمانی | جلوگیری از بیش‌فروشی | `Oversell` |
-| Idempotency | یک کلید، یک سفارش | `CheckoutIdempotency` |
-| وبهوک | HMAC نامعتبر → 401؛ معتبر → پرداخت و جاب | `PaymentWebhook` |
-| مجوزدهی | کاربر غریبه 403؛ مدیر مجاز | `OrderAuthorization` |
-| تحویل | موفق، تلاش مجدد، شکست نهایی | `DeliverOrderJob` |
-| محدودیت نرخ | 429 روی خرید و وبهوک | `ApiRateLimiting` |
-| کش | کش لیست و باطل‌سازی | `ProductCatalogCache` |
-| احراز هویت API | صدور و ابطال توکن Sanctum | `ApiTokenAuth` |
-| پنل | آمار، ویرایش موجودی، لغو و بازپرداخت | `AdminPanel` |
-| OpenAPI | فقط `/api/v1` و اسکیم Bearer | `ApiDocumentation` |
+| مدیر | `admin@isib.test` | پنل (`/dashboard`) و هر سفارش از طریق `is_admin` |
+| مشتری | `customer1@isib.test` | فقط سفارش‌های خودش |
+| مشتری | `customer2@isib.test` | فقط سفارش‌های خودش |
+| مشتری | `customer3@isib.test` | فقط سفارش‌های خودش |
+
+مجوزدهی با پرچم `is_admin` و `OrderPolicy::before` است — بسته نقش جداگانه نیست.
+
+---
+
+## Seed پایگاه داده
+
+بازنشانی پایگاه داده محلی و بارگذاری داده دمو:
 
 ```bash
-php artisan test --compact
-php artisan test --compact tests/Feature/CriticalDomainFlowsTest.php
+php artisan migrate:fresh --seed
 ```
+
+یا فقط Seed (جداول خالی):
+
+```bash
+php artisan db:seed
+```
+
+| دامنه | نمونه |
+| --- | --- |
+| محصولات | Apple ID Premium، Developer Account، App Subscription (موجودی کم)، Legacy Family Share (ناموجود) |
+| سفارش‌ها | pending، paid/processing، completed، delivery-failed، cancelled، payment-failed |
+| پرداخت‌ها | موفق و ناموفق |
+| تحویل | تلاش موفق پس از خطای موقت؛ سه تلاش ناموفق نهایی |
+
+---
+
+## تست
+
+### استراتژی
+
+فقط رفتار کسب‌وکار تمرین پوشش داده می‌شود: HTTP، سرویس دامنه، Policy و جاب. بدون تست متد خصوصی، اسکفولد فریم‌ورک یا دود UI پنل.
+
+### ساختار
+
+```text
+tests/Feature/
+├── Checkout/
+│   ├── SuccessfulCheckoutTest.php
+│   ├── OversellPreventionTest.php
+│   └── IdempotencyTest.php
+├── Payment/
+│   └── WebhookValidationTest.php
+├── Delivery/
+│   └── DeliveryJobTest.php
+└── Authorization/
+    └── OrderAuthorizationTest.php
+```
+
+### فرمان‌ها
+
+```bash
+php artisan test
+php artisan test --filter=Checkout
+php artisan test --filter=Oversell
+php artisan test --filter=Idempotency
+php artisan test --filter=Webhook
+php artisan test --filter=Delivery
+php artisan test --filter=Authorization
+```
+
+---
+
+## پوشش تمرین
+
+- [x] خرید امن با قفل پایگاه داده
+- [x] تست جلوگیری از بیش‌فروشی
+- [x] Idempotency
+- [x] اعتبارسنجی HMAC وبهوک پرداخت
+- [x] تحویل مبتنی بر صف
+- [x] استراتژی تلاش مجدد
+- [x] Policyهای مجوزدهی
+- [x] تست‌های خودکار Pest
 
 ---
 
