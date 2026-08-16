@@ -171,7 +171,8 @@ test('valid payment webhook updates payment and dispatches delivery', function (
     expect(Payment::query()->where('transaction_id', 'txn_flow_ok')->sole()->status)
         ->toBe(PaymentStatus::Succeeded)
         ->and($order->fresh()->payment_status)->toBe(OrderPaymentStatus::Paid)
-        ->and($order->fresh()->status)->toBe(OrderStatus::Completed);
+        ->and($order->fresh()->status)->toBe(OrderStatus::Pending)
+        ->and($order->fresh()->delivery_status)->toBe(OrderDeliveryStatus::Processing);
 
     Bus::assertDispatched(
         DeliverOrderJob::class,

@@ -1,12 +1,14 @@
 <?php
 
 use App\Support\BusinessEventLogger;
+use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Support\Facades\DB;
 use Modules\Delivery\Enums\DeliveryAttemptStatus;
 use Modules\Delivery\Jobs\DeliverOrderJob;
 use Modules\Delivery\Models\DeliveryAttempt;
 use Modules\Delivery\Services\SimulatedAccountDeliveryService;
 use Modules\Order\Enums\OrderDeliveryStatus;
+use Modules\Order\Enums\OrderStatus;
 use Modules\Order\Models\Order;
 use RuntimeException;
 
@@ -16,7 +18,9 @@ test('delivery job has three tries, max exceptions, and exponential backoff', fu
     expect($job->tries)->toBe(3)
         ->and($job->maxExceptions)->toBe(3)
         ->and($job->timeout)->toBe(60)
-        ->and($job->backoff())->toBe([1, 5, 15]);
+        ->and($job->backoff())->toBe([1, 5, 15])
+        ->and($job->uniqueId())->toBe('1')
+        ->and($job)->toBeInstanceOf(ShouldBeUnique::class);
 });
 
 test('successful delivery marks order delivered and records attempt', function () {
@@ -40,7 +44,8 @@ test('successful delivery marks order delivered and records attempt', function (
         app(BusinessEventLogger::class),
     );
 
-    expect($order->fresh()->delivery_status)->toBe(OrderDeliveryStatus::Delivered);
+    expect($order->fresh()->delivery_status)->toBe(OrderDeliveryStatus::Delivered)
+        ->and($order->fresh()->status)->toBe(OrderStatus::Completed);
 
     $attempt = DeliveryAttempt::query()->where('order_id', $order->id)->sole();
 
@@ -101,6 +106,27 @@ test('already delivered orders are skipped', function () {
     );
 
     expect(DeliveryAttempt::query()->where('order_id', $order->id)->count())->toBe(0);
+});
+
+test('cancelled orders are never delivered or marked failed', function () {
+    $order = Order::factory()->cancelled()->create([
+        'delivery_status' => OrderDeliveryStatus::Processing,
+    ]);
+
+    $this->mock(SimulatedAccountDeliveryService::class, function ($mock) {
+        $mock->shouldNotReceive('deliver');
+    });
+
+    $job = new DeliverOrderJob($order->id);
+    $job->handle(
+        app(SimulatedAccountDeliveryService::class),
+        app(BusinessEventLogger::class),
+    );
+    $job->failed(new RuntimeException('worker terminated after cancellation'));
+
+    expect($order->fresh()->status)->toBe(OrderStatus::Cancelled)
+        ->and($order->fresh()->delivery_status)->toBe(OrderDeliveryStatus::Processing)
+        ->and(DeliveryAttempt::query()->where('order_id', $order->id)->count())->toBe(0);
 });
 
 test('forced failures retry with backoff then terminal failed state and failed_jobs row', function () {

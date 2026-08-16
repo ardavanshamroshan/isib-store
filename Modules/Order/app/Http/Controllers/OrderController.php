@@ -62,6 +62,7 @@ class OrderController extends Controller
      */
     #[Endpoint(title: 'Cancel order')]
     #[Response(status: 403, description: 'Forbidden — customers cannot cancel')]
+    #[Response(status: 422, description: 'Order has already been delivered')]
     public function cancel(Order $order): OrderResource
     {
         $this->authorize('cancel', $order);
@@ -74,6 +75,7 @@ class OrderController extends Controller
      */
     #[Endpoint(title: 'Refund order')]
     #[Response(status: 403, description: 'Forbidden — customers cannot refund')]
+    #[Response(status: 422, description: 'Order has not been paid or is not refundable')]
     public function refund(Order $order): OrderResource
     {
         $this->authorize('refund', $order);

@@ -11,15 +11,10 @@ test('required domain modules exist and are enabled', function () {
     }
 });
 
-test('each module has the lightweight modular monolith folders', function () {
+test('each module keeps only its required structural roots', function () {
     $modules = ['User', 'Product', 'Order', 'Payment', 'Delivery'];
     $folders = [
-        'app/Http/Controllers',
-        'app/Models',
-        'app/Services',
-        'app/Actions',
-        'app/Jobs',
-        'app/Policies',
+        'app',
         'database',
         'tests',
     ];

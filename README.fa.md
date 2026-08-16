@@ -166,17 +166,19 @@ POST /api/v1/webhooks/payment  (+ X-Signature)
   → throttle:payment-webhook
   → VerifyPaymentWebhookSignature (HMAC روی بدنه خام)
   → PaymentWebhookService
-      → upsert پرداخت بر اساس transaction_id
-      → اولین موفقیت: سفارش پرداخت‌شده + DeliverOrderJob::dispatch()->afterCommit()
+      → TX: lockForUpdate(order) → upsert پرداخت بر اساس transaction_id
+      → اولین موفقیت: payment=paid + delivery=processing
+      → وضعیت نهایی paid/refunded در برابر شکست دیرهنگام عقب‌گرد نمی‌کند
+      → DeliverOrderJob::dispatch()->afterCommit()
   → PaymentResource (پاسخ HTTP برمی‌گردد؛ تحویل غیرهمزمان است)
 ```
 
 **تحویل**
 
 ```text
-queue worker → DeliverOrderJob (tries=3, backoff 1/5/15s)
+queue worker → DeliverOrderJob یکتا بر اساس order_id (tries=3, backoff 1/5/15s)
   → SimulatedAccountDeliveryService
-  → موفق → delivery_status=delivered + رکورد تلاش
+  → موفق → status=completed + delivery_status=delivered + رکورد تلاش
   → خطا → تلاش ناموفق → retry
   → پایان تلاش‌ها → failed() → delivery_status=failed + failed_jobs
 ```
@@ -212,6 +214,10 @@ Modules/<Name>/
 | `failed_jobs` | فریم‌ورک | جاب‌های شکست‌خورده نهایی |
 
 **چرا سه ستون وضعیت:** پرداخت می‌تواند موفق باشد و تحویل شکست بخورد. یک enum نمی‌تواند این وضعیت را درست مدل کند.
+
+**چرخه عمر سفارش:** خرید با `status=pending`، `payment_status=pending` و `delivery_status=pending` ساخته می‌شود. اولین وبهوک موفق فقط پرداخت را `paid` و تحویل را `processing` می‌کند. سفارش فقط پس از تحویل موفق `completed` می‌شود؛ پایان ناموفق تلاش‌ها وضعیت کلی را pending نگه می‌دارد و `delivery_status=failed` را برای رسیدگی اپراتور ثبت می‌کند.
+
+**لغو و بازپرداخت:** لغو، ردیف سفارش و محصول را قفل می‌کند، سفارش تحویل‌نشده را cancelled می‌کند و دقیقاً یک واحد رزروشده را فقط یک بار به موجودی برمی‌گرداند. سفارش تحویل‌شده قابل لغو یا بازگرداندن به موجودی نیست و جاب تحویل سفارش لغوشده را رد می‌کند. بازپرداخت یک گذار مستقل و idempotent است که فقط از `payment_status=paid` مجاز است؛ این تکلیف وضعیت بازپرداخت را ثبت می‌کند اما به API واقعی بازپرداخت درگاه متصل نیست.
 
 **ایندکس‌ها:** کلیدهای خارجی و ستون‌های وضعیت برای فیلترهای عملیاتی؛ `(user_id, created_at)` برای «سفارش‌های من»؛ کلیدهای یونیک برای Idempotency و جلوگیری از پردازش تکراری وبهوک.
 
@@ -302,6 +308,7 @@ Content-Type: application/json
 - میدل‌ور روی **بایت‌های بدنه خام** اعتبارسنجی می‌کند، نه JSON بازتولیدشده.
 - امضای نبود یا نامعتبر → `401` قبل از Form Request و سرویس.
 - یونیک بودن `transaction_id` تلاش‌های مجدد درگاه را idempotent می‌کند.
+- هنگام اعمال وبهوک، ردیف سفارش قفل می‌شود؛ paid/refunded عقب‌گرد نمی‌کند و تحویل فقط یک بار ارسال می‌شود.
 - امضا و کلید هرگز لاگ نمی‌شوند.
 
 ```bash
@@ -326,6 +333,7 @@ php artisan test --compact --filter=PaymentWebhook
 | درایور | Redis |
 | جاب | `Modules\Delivery\Jobs\DeliverOrderJob` |
 | ارسال | `afterCommit()` بعد از اولین پرداخت موفق |
+| جلوگیری از تکرار | `ShouldBeUnique` با کلید `order_id` |
 | تلاش و تأخیر | ۳ بار / `[1, 5, 15]` ثانیه |
 | سقف‌ها | `$maxExceptions = 3`، `$timeout = 60` (کمتر از `retry_after` برابر ۹۰) |
 | پایان تلاش‌ها | `failed()` → `orders.delivery_status = failed` + `failed_jobs` |

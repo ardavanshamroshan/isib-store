@@ -7,7 +7,6 @@ use Illuminate\Support\Facades\DB;
 use Modules\Delivery\Jobs\DeliverOrderJob;
 use Modules\Order\Enums\OrderDeliveryStatus;
 use Modules\Order\Enums\OrderPaymentStatus;
-use Modules\Order\Enums\OrderStatus;
 use Modules\Order\Models\Order;
 use Modules\Payment\Enums\PaymentStatus;
 use Modules\Payment\Models\Payment;
@@ -24,11 +23,27 @@ class PaymentWebhookService
     public function handle(array $payload): Payment
     {
         return DB::transaction(function () use ($payload): Payment {
-            $order = Order::query()->findOrFail($payload['order_id']);
+            // Serialize callbacks for the same order so only one transition can
+            // dispatch delivery or change a terminal payment state.
+            $order = Order::query()->lockForUpdate()->findOrFail($payload['order_id']);
 
             $payment = Payment::query()->firstOrNew([
                 'transaction_id' => $payload['transaction_id'],
             ]);
+
+            $status = PaymentStatus::from($payload['status']);
+            $paymentAlreadySucceeded = $payment->exists
+                && $payment->status === PaymentStatus::Succeeded;
+            $orderPaymentIsTerminal = in_array(
+                $order->payment_status,
+                [OrderPaymentStatus::Paid, OrderPaymentStatus::Refunded],
+                true,
+            );
+
+            // A gateway retry must never regress a successful transaction.
+            if ($paymentAlreadySucceeded && $status !== PaymentStatus::Succeeded) {
+                return $payment->refresh();
+            }
 
             $payment->order_id = $order->id;
             // Store only non-sensitive gateway fields — never log secrets/signatures.
@@ -38,16 +53,12 @@ class PaymentWebhookService
                 'status' => $payload['status'],
             ];
 
-            $status = PaymentStatus::from($payload['status']);
-            $alreadySucceeded = $payment->exists && $payment->status === PaymentStatus::Succeeded;
-
             $payment->status = $status;
             $payment->save();
 
-            if ($status === PaymentStatus::Succeeded && ! $alreadySucceeded) {
+            if ($status === PaymentStatus::Succeeded && ! $orderPaymentIsTerminal) {
                 $order->update([
                     'payment_status' => OrderPaymentStatus::Paid,
-                    'status' => OrderStatus::Completed,
                     'delivery_status' => OrderDeliveryStatus::Processing,
                 ]);
 
@@ -63,7 +74,7 @@ class PaymentWebhookService
                 ]);
             }
 
-            if ($status === PaymentStatus::Failed) {
+            if ($status === PaymentStatus::Failed && ! $orderPaymentIsTerminal) {
                 $order->update([
                     'payment_status' => OrderPaymentStatus::Failed,
                 ]);

@@ -37,8 +37,8 @@ class OrderFactory extends Factory
     public function paid(): static
     {
         return $this->state(fn (array $attributes): array => [
-            'status' => OrderStatus::Completed,
             'payment_status' => OrderPaymentStatus::Paid,
+            'delivery_status' => OrderDeliveryStatus::Processing,
         ]);
     }
 

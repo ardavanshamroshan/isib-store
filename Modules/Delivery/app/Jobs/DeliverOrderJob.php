@@ -4,6 +4,7 @@ namespace Modules\Delivery\Jobs;
 
 use App\Support\BusinessEventLogger;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
@@ -12,6 +13,7 @@ use Modules\Delivery\Enums\DeliveryAttemptStatus;
 use Modules\Delivery\Models\DeliveryAttempt;
 use Modules\Delivery\Services\SimulatedAccountDeliveryService;
 use Modules\Order\Enums\OrderDeliveryStatus;
+use Modules\Order\Enums\OrderStatus;
 use Modules\Order\Models\Order;
 use Throwable;
 
@@ -29,7 +31,7 @@ use Throwable;
  * waste capacity. Spreading attempts (1s → 5s → 15s) gives the dependency
  * time to recover without hammering it.
  */
-class DeliverOrderJob implements ShouldQueue
+class DeliverOrderJob implements ShouldBeUnique, ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
@@ -41,6 +43,9 @@ class DeliverOrderJob implements ShouldQueue
 
     /** Must stay below config queue.connections.redis.retry_after (90). */
     public int $timeout = 60;
+
+    /** Keep duplicate deliveries out of the queue throughout retries. */
+    public int $uniqueFor = 3600;
 
     public function __construct(
         public int $orderId,
@@ -56,11 +61,19 @@ class DeliverOrderJob implements ShouldQueue
         return [1, 5, 15];
     }
 
+    public function uniqueId(): string
+    {
+        return (string) $this->orderId;
+    }
+
     public function handle(SimulatedAccountDeliveryService $delivery, BusinessEventLogger $events): void
     {
         $order = Order::query()->findOrFail($this->orderId);
 
-        if ($order->delivery_status === OrderDeliveryStatus::Delivered) {
+        if (
+            $order->status === OrderStatus::Cancelled
+            || $order->delivery_status === OrderDeliveryStatus::Delivered
+        ) {
             return;
         }
 
@@ -84,6 +97,7 @@ class DeliverOrderJob implements ShouldQueue
             ]);
 
             $order->update([
+                'status' => OrderStatus::Completed,
                 'delivery_status' => OrderDeliveryStatus::Delivered,
             ]);
 
@@ -112,15 +126,23 @@ class DeliverOrderJob implements ShouldQueue
      */
     public function failed(?Throwable $exception): void
     {
-        Order::query()->whereKey($this->orderId)->update([
+        $order = Order::query()->find($this->orderId);
+
+        if (
+            $order === null
+            || $order->status === OrderStatus::Cancelled
+            || $order->delivery_status === OrderDeliveryStatus::Delivered
+        ) {
+            return;
+        }
+
+        $order->update([
             'delivery_status' => OrderDeliveryStatus::Failed,
         ]);
 
-        $order = Order::query()->find($this->orderId);
-
         app(BusinessEventLogger::class)->log('delivery.failed', [
             'order_id' => $this->orderId,
-            'user_id' => $order?->user_id,
+            'user_id' => $order->user_id,
             'status' => OrderDeliveryStatus::Failed->value,
         ]);
     }

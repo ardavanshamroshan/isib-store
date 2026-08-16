@@ -174,17 +174,19 @@ POST /api/v1/webhooks/payment  (+ X-Signature)
   → throttle:payment-webhook
   → VerifyPaymentWebhookSignature (HMAC over raw body)
   → PaymentWebhookService
-      → upsert Payment by transaction_id
-      → on first success: mark order paid, DeliverOrderJob::dispatch()->afterCommit()
+      → TX: lockForUpdate(order) → upsert Payment by transaction_id
+      → first success: payment=paid + delivery=processing
+      → terminal paid/refunded state ignores later failure regressions
+      → DeliverOrderJob::dispatch()->afterCommit()
   → PaymentResource (HTTP returns; delivery is async)
 ```
 
 **Delivery**
 
 ```text
-queue worker → DeliverOrderJob (tries=3, backoff 1/5/15s)
+queue worker → unique DeliverOrderJob(order_id) (tries=3, backoff 1/5/15s)
   → SimulatedAccountDeliveryService
-  → success → delivery_status=delivered + attempt row
+  → success → status=completed + delivery_status=delivered + attempt row
   → throw → attempt failed → retry
   → exhausted → failed() → delivery_status=failed + failed_jobs
 ```
@@ -220,6 +222,10 @@ No repository layer, CQRS, or event sourcing. Boundaries first; extra patterns o
 | `failed_jobs` | Framework | Exhausted queue payloads |
 
 **Why three order status columns:** payment can succeed while delivery fails. One enum cannot model that cleanly.
+
+**Order lifecycle:** checkout creates `status=pending`, `payment_status=pending`, `delivery_status=pending`. The first successful callback changes only payment to `paid` and delivery to `processing`. Successful delivery is the point where the overall order becomes `completed`; exhausted retries leave the overall order pending with `delivery_status=failed` for operator recovery.
+
+**Cancellation / refund:** cancellation locks the order and product rows, marks an undelivered order cancelled, and restores its one reserved stock unit exactly once. Delivered orders cannot be cancelled or restocked. A cancelled order is skipped by delivery. Refund is a separate, idempotent transition allowed only from `payment_status=paid`; this assignment records the refund state but does not integrate a real gateway refund API.
 
 **Indexes (gist):** FK + status columns for ops filters; `(user_id, created_at)` for “my orders”; unique keys for idempotency and webhook dedupe.
 
@@ -310,6 +316,7 @@ Content-Type: application/json
 - Middleware verifies **raw body** bytes (not re-encoded JSON).
 - Missing/invalid signature → `401` before Form Request / service.
 - Unique `transaction_id` makes gateway retries idempotent.
+- The order row is locked while applying callbacks; paid/refunded states cannot regress and delivery dispatches once.
 - Signatures and secrets are never logged.
 
 ```bash
@@ -334,6 +341,7 @@ Delivery is async so the webhook ACKs the gateway quickly.
 | Driver | Redis |
 | Job | `Modules\Delivery\Jobs\DeliverOrderJob` |
 | Dispatch | `afterCommit()` after first successful payment |
+| Deduplication | `ShouldBeUnique`, keyed by `order_id` |
 | Tries / backoff | 3 / `[1, 5, 15]` seconds |
 | Caps | `$maxExceptions = 3`, `$timeout = 60` (&lt; Redis `retry_after` 90) |
 | Exhausted | `failed()` → `orders.delivery_status = failed` + `failed_jobs` |

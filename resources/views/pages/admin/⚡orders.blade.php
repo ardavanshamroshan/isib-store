@@ -9,6 +9,7 @@ use Livewire\Component;
 use Livewire\WithPagination;
 use Modules\Order\Actions\CancelOrderAction;
 use Modules\Order\Actions\RefundOrderAction;
+use Modules\Order\Enums\OrderDeliveryStatus;
 use Modules\Order\Enums\OrderPaymentStatus;
 use Modules\Order\Enums\OrderStatus;
 use Modules\Order\Models\Order;
@@ -193,7 +194,10 @@ new #[Layout('layouts::admin')] #[Title('Orders')] class extends Component
                 </dl>
 
                 <div class="flex flex-wrap justify-end gap-2">
-                    @if ($this->viewingOrder->status !== OrderStatus::Cancelled)
+                    @if (
+                        $this->viewingOrder->status !== OrderStatus::Cancelled
+                        && $this->viewingOrder->delivery_status !== OrderDeliveryStatus::Delivered
+                    )
                         <flux:button
                             variant="danger"
                             wire:click="cancelOrder"

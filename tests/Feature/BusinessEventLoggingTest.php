@@ -57,18 +57,19 @@ test('order.cancelled is logged when status changes', function () {
 test('payment.received and payment.failed are logged from webhook service', function () {
     Bus::fake();
 
-    $order = Order::factory()->create();
+    $succeededOrder = Order::factory()->create();
+    $failedOrder = Order::factory()->create();
     $webhooks = app(PaymentWebhookService::class);
 
     $webhooks->handle([
-        'order_id' => $order->id,
+        'order_id' => $succeededOrder->id,
         'transaction_id' => 'txn_log_ok',
         'status' => PaymentStatus::Succeeded->value,
         'signature' => 'hmac-should-never-be-logged',
     ]);
 
     $webhooks->handle([
-        'order_id' => $order->id,
+        'order_id' => $failedOrder->id,
         'transaction_id' => 'txn_log_fail',
         'status' => PaymentStatus::Failed->value,
     ]);
@@ -76,15 +77,19 @@ test('payment.received and payment.failed are logged from webhook service', func
     $received = collect(businessLogEntries())->firstWhere('event', 'payment.received');
     $failed = collect(businessLogEntries())->firstWhere('event', 'payment.failed');
 
-    expect($received['context']['order_id'])->toBe($order->id)
+    expect($received['context']['order_id'])->toBe($succeededOrder->id)
         ->and($received['context']['status'])->toBe('succeeded')
-        ->and($failed['context']['order_id'])->toBe($order->id)
+        ->and($failed['context']['order_id'])->toBe($failedOrder->id)
         ->and($failed['context']['status'])->toBe('failed')
         ->and(businessLogContents())->not->toContain('hmac-should-never-be-logged');
 });
 
 test('delivery started completed and failed events are logged without credentials', function () {
-    $order = Order::factory()->create([
+    $succeededOrder = Order::factory()->create([
+        'delivery_status' => OrderDeliveryStatus::Processing,
+        'payment_status' => OrderPaymentStatus::Paid,
+    ]);
+    $failedOrder = Order::factory()->create([
         'delivery_status' => OrderDeliveryStatus::Processing,
         'payment_status' => OrderPaymentStatus::Paid,
     ]);
@@ -96,12 +101,12 @@ test('delivery started completed and failed events are logged without credential
         ]);
     });
 
-    (new DeliverOrderJob($order->id))->handle(
+    (new DeliverOrderJob($succeededOrder->id))->handle(
         app(SimulatedAccountDeliveryService::class),
         app(BusinessEventLogger::class),
     );
 
-    (new DeliverOrderJob($order->id))->failed(new RuntimeException('exhausted'));
+    (new DeliverOrderJob($failedOrder->id))->failed(new RuntimeException('exhausted'));
 
     $events = collect(businessLogEntries());
 
