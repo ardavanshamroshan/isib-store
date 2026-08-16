@@ -19,6 +19,7 @@ Laravel modular monolith: inventory-safe checkout, HMAC payment webhooks, async 
 
 ## Contents
 
+- [Summary](#summary)
 - [Installation](#installation)
 - [Environment setup](#environment-setup)
 - [Architecture](#architecture)
@@ -48,6 +49,57 @@ Laravel modular monolith: inventory-safe checkout, HMAC payment webhooks, async 
 - [Testing](#testing)
 - [Assignment Coverage](#assignment-coverage)
 - [API surface (quick ref)](#api-surface-quick-ref)
+
+---
+
+## Summary
+
+A plain-language tour of what this project is and where to read the details.
+
+iSib is a small but production-shaped store that sells Apple IDs and app subscriptions. A customer places an order, pays, and the account is delivered automatically in the background. The interesting engineering is in the promises the system keeps around money and stock: it never sells more than it has, never charges or delivers the same order twice, and never trusts a payment callback it cannot prove is genuine.
+
+**Where to start reading**
+
+- New here? Begin with [Installation](#installation) and [Environment setup](#environment-setup).
+- Want the big picture? Read [Architecture](#architecture) and [Module structure](#module-structure).
+- Care about correctness? The core is [Checkout flow](#checkout-flow), [Concurrency strategy](#concurrency-strategy) and [Idempotency design](#idempotency-design).
+- Care about money safety? Read [Payment webhook security](#payment-webhook-security) and [Security](#security).
+- Care about delivery? See [Queue architecture](#queue-architecture).
+- Thinking about growth? Read [Scaling (100k orders/day)](#scaling-100k-ordersday) and [Decisions](#decisions).
+
+**What the assignment asked for, and where it lives**
+
+_Architecture — a modular monolith with clear responsibilities and no unnecessary abstractions._
+
+- [x] Modular monolith → [Architecture](#architecture)
+- [x] Clear responsibilities → [Module structure](#module-structure)
+- [x] No unnecessary abstractions → [Decisions](#decisions)
+
+_Database — the right indexes, real constraints, and safe transactions._
+
+- [x] Proper indexes → [Database](#database)
+- [x] Constraints → [Database](#database)
+- [x] Transaction handling → [Concurrency strategy](#concurrency-strategy)
+
+_Security — signed webhooks, policy-based access, and protected secrets._
+
+- [x] HMAC → [Payment webhook security](#payment-webhook-security)
+- [x] Policies → [Authorization](#authorization)
+- [x] Sensitive-data protection → [Sensitive data protection](#sensitive-data-protection)
+
+_Reliability — asynchronous work that retries and never double-processes._
+
+- [x] Queue → [Queue architecture](#queue-architecture)
+- [x] Retry → [Queue architecture](#queue-architecture)
+- [x] Idempotency → [Idempotency design](#idempotency-design)
+
+_Testing — the business-critical paths are covered by feature tests._
+
+- [x] Checkout, oversell, idempotency, webhook, authorization → [Testing](#testing)
+
+_Documentation — setup, decisions, and the scaling & security answers._
+
+- [x] Setup, architecture decisions, scaling answer, security answer → this document
 
 ---
 
@@ -483,7 +535,7 @@ What you get:
 
 | Domain | Examples |
 | --- | --- |
-| Products | Apple ID Premium (stocked), Developer Account, App Subscription (low stock), Legacy Family Share (out of stock) |
+| Products | اپل آیدی پریمیوم (stocked), اکانت توسعه‌دهنده اپل, اشتراک اپلیکیشن‌ها (low stock), اشتراک خانوادگی (out of stock) |
 | Orders | pending, paid/processing, completed, delivery-failed, cancelled, payment-failed — across customers |
 | Payments | succeeded + failed gateway rows |
 | Delivery | successful attempt after a transient failure; three exhausted retries |

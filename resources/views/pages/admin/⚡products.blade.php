@@ -93,33 +93,37 @@ new #[Layout('layouts::admin')] #[Title('Products')] class extends Component
         </div>
     </div>
 
-    <flux:card class="space-y-4">
-        <flux:table :paginate="$this->products">
-            <flux:table.columns>
-                <flux:table.column>{{ __('ID') }}</flux:table.column>
-                <flux:table.column>{{ __('Name') }}</flux:table.column>
-                <flux:table.column>{{ __('Price') }}</flux:table.column>
-                <flux:table.column>{{ __('Stock') }}</flux:table.column>
-                <flux:table.column></flux:table.column>
+    <flux:card class="data-table-card">
+        <flux:table :paginate="$this->products" class="data-table" container:class="data-table-scroll">
+            <flux:table.columns sticky>
+                <flux:table.column class="w-20">{{ __('ID') }}</flux:table.column>
+                <flux:table.column class="w-80">{{ __('Name') }}</flux:table.column>
+                <flux:table.column class="w-40" align="end">{{ __('Price') }}</flux:table.column>
+                <flux:table.column class="w-32" align="center">{{ __('Stock') }}</flux:table.column>
+                <flux:table.column class="w-44" align="end">{{ __('Actions') }}</flux:table.column>
             </flux:table.columns>
 
             <flux:table.rows>
                 @forelse ($this->products as $product)
                     <flux:table.row :key="$product->id">
-                        <flux:table.cell>{{ $product->id }}</flux:table.cell>
-                        <flux:table.cell variant="strong">
+                        <flux:table.cell variant="strong">#{{ $product->id }}</flux:table.cell>
+                        <flux:table.cell variant="strong" class="truncate">
                             <div class="flex items-center gap-2">
-                                <flux:icon.id-card variant="mini" class="text-zinc-400" />
-                                {{ $product->name }}
+                                <flux:icon.id-card variant="mini" class="shrink-0 text-zinc-400" />
+                                <span class="truncate">{{ $product->name }}</span>
                             </div>
                         </flux:table.cell>
-                        <flux:table.cell>{{ number_format((float) $product->price, 2) }}</flux:table.cell>
-                        <flux:table.cell>
-                            <flux:badge size="sm" :color="$product->stock < 5 ? 'amber' : 'zinc'">
-                                {{ $product->stock }}
+                        <flux:table.cell align="end">{{ number_format((float) $product->price, 2) }}</flux:table.cell>
+                        <flux:table.cell align="center">
+                            <flux:badge size="sm" :color="match (true) {
+                                $product->stock === 0 => 'red',
+                                $product->stock < 5 => 'amber',
+                                default => 'green',
+                            }">
+                                {{ $product->stock === 0 ? __('Out of stock') : $product->stock }}
                             </flux:badge>
                         </flux:table.cell>
-                        <flux:table.cell>
+                        <flux:table.cell align="end">
                             <flux:button size="sm" variant="ghost" wire:click="editStock({{ $product->id }})">
                                 {{ __('Update stock') }}
                             </flux:button>
@@ -127,18 +131,20 @@ new #[Layout('layouts::admin')] #[Title('Products')] class extends Component
                     </flux:table.row>
                 @empty
                     <flux:table.row>
-                        <flux:table.cell colspan="5">{{ __('No products yet.') }}</flux:table.cell>
+                        <flux:table.cell colspan="5" class="text-center">{{ __('No products yet.') }}</flux:table.cell>
                     </flux:table.row>
                 @endforelse
             </flux:table.rows>
         </flux:table>
     </flux:card>
 
-    <flux:modal wire:model="showStockDialog">
+    <flux:modal wire:model="showStockDialog" class="detail-modal detail-modal-sm">
         @if ($this->editingProduct)
-            <form wire:submit="saveStock" class="space-y-4">
-                <flux:heading size="lg">{{ __('Update stock') }}</flux:heading>
-                <flux:text>{{ $this->editingProduct->name }}</flux:text>
+            <form wire:submit="saveStock" class="space-y-6">
+                <div class="detail-modal-head">
+                    <flux:heading size="lg">{{ __('Update stock') }}</flux:heading>
+                    <flux:text size="sm">{{ $this->editingProduct->name }}</flux:text>
+                </div>
 
                 <flux:field>
                     <flux:label>{{ __('Stock') }}</flux:label>
@@ -146,7 +152,7 @@ new #[Layout('layouts::admin')] #[Title('Products')] class extends Component
                     <flux:error name="stock" />
                 </flux:field>
 
-                <div class="flex justify-end gap-2">
+                <div class="detail-modal-actions">
                     <flux:modal.close>
                         <flux:button type="button" variant="ghost">{{ __('Close') }}</flux:button>
                     </flux:modal.close>

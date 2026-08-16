@@ -24,9 +24,9 @@ class OrderDatabaseSeeder extends Seeder
         $customer2 = User::query()->where('email', 'customer2@isib.test')->sole();
         $customer3 = User::query()->where('email', 'customer3@isib.test')->sole();
 
-        $premium = Product::query()->where('name', 'Apple ID Premium')->sole();
-        $developer = Product::query()->where('name', 'Developer Account')->sole();
-        $subscription = Product::query()->where('name', 'App Subscription')->sole();
+        $premium = Product::query()->where('name', 'اپل آیدی پریمیوم')->sole();
+        $developer = Product::query()->where('name', 'اکانت توسعه‌دهنده اپل')->sole();
+        $subscription = Product::query()->where('name', 'اشتراک اپلیکیشن‌ها')->sole();
 
         // Awaiting payment — stock already reserved at checkout.
         $this->order($customer1, $premium, [

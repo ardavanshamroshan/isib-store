@@ -109,6 +109,42 @@
 
 @layer components {
 
+    .detail-modal-head {
+        @apply flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 pb-4 dark:border-white/10;
+    }
+
+    .detail-grid {
+        @apply grid gap-3 sm:grid-cols-2;
+    }
+
+    .detail-item {
+        @apply rounded-xl border border-zinc-200 bg-zinc-50/60 px-4 py-3 transition duration-200 hover:border-brand-200 dark:border-white/10 dark:bg-white/[0.03] dark:hover:border-brand-500/30;
+    }
+
+    .detail-item dt {
+        @apply mb-1.5 text-xs font-medium tracking-wide text-zinc-500 uppercase dark:text-zinc-400;
+    }
+
+    .detail-item dd {
+        @apply grid gap-0.5 text-sm text-zinc-700 dark:text-zinc-200;
+    }
+
+    .detail-strong {
+        @apply font-medium text-zinc-900 dark:text-white;
+    }
+
+    .detail-muted {
+        @apply text-xs text-zinc-500 dark:text-zinc-400;
+    }
+
+    .detail-error {
+        @apply rounded-lg bg-red-50 px-3 py-2 font-mono text-xs text-red-700 dark:bg-red-500/10 dark:text-red-300;
+    }
+
+    .detail-modal-actions {
+        @apply flex flex-wrap justify-end gap-2 border-t border-zinc-200 pt-4 dark:border-white/10;
+    }
+
     /* Log records are Latin JSON: force LTR and keep every space and indent. */
     .json-view {
         @apply font-mono text-[12.5px] leading-6 whitespace-pre;
@@ -274,6 +310,10 @@
         scroll-behavior: smooth;
     }
 
+    .doc-toc-group {
+        @apply grid gap-0.5;
+    }
+
     .doc-toc-link {
         /* Border sits on the reading-start edge so RTL keeps the marker on the right. */
         @apply flex items-center gap-2 truncate rounded-lg border-s-2 border-transparent px-2 py-1.5 text-zinc-600 transition duration-200 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-800 dark:text-zinc-400 dark:hover:bg-brand-500/10 dark:hover:text-brand-200;
@@ -292,13 +332,44 @@
         @apply scale-125 bg-brand-500;
     }
 
+    /* Chevron marks expandable sections; it flips when the section opens. */
+    .doc-toc-chevron {
+        @apply ms-auto size-4 shrink-0 text-zinc-400 transition-transform duration-300 dark:text-zinc-500;
+    }
+
+    .doc-toc-chevron-open {
+        @apply rotate-180 text-brand-500 dark:text-brand-400;
+    }
+
+    /* grid-rows 0fr→1fr animates an unknown child height smoothly. */
+    .doc-toc-children {
+        @apply grid transition-[grid-template-rows] duration-300 ease-out;
+        grid-template-rows: 0fr;
+    }
+
+    .doc-toc-children-open {
+        grid-template-rows: 1fr;
+    }
+
+    .doc-toc-children-inner {
+        @apply grid gap-0.5 overflow-hidden;
+    }
+
     /* Indent follows reading direction so RTL nesting stays on the right. */
     .doc-toc-link-sub {
-        @apply py-1 text-[13px] text-zinc-500 ps-6 dark:text-zinc-500;
+        @apply py-1 text-[13px] text-zinc-500 ps-5 dark:text-zinc-500;
+    }
+
+    .doc-toc-sub-dot {
+        @apply size-1 shrink-0 rounded-full bg-zinc-300 transition duration-200 dark:bg-zinc-600;
     }
 
     .doc-toc-link-sub-active {
-        @apply text-brand-700 dark:text-brand-300;
+        @apply border-brand-400 bg-brand-50/60 font-medium text-brand-700 dark:bg-brand-500/10 dark:text-brand-300;
+    }
+
+    .doc-toc-link-sub-active .doc-toc-sub-dot {
+        @apply scale-125 bg-brand-500;
     }
 
     .doc-toc-en {
@@ -523,4 +594,107 @@ input:focus[data-flux-control],
 textarea:focus[data-flux-control],
 select:focus[data-flux-control] {
     @apply outline-hidden ring-2 ring-accent ring-offset-2 ring-offset-accent-foreground;
+}
+
+/* ---------------------------------------------------------------------------
+   Admin data tables.
+
+   Flux emits its own padding/typography utilities, so these overrides stay
+   outside @layer to win the cascade. Column widths come from the blade files;
+   Flux already renders `table-fixed`, so the header widths drive the body.
+   --------------------------------------------------------------------------- */
+.data-table-card {
+    @apply overflow-hidden p-0!;
+}
+
+/* Bounded height is what makes the sticky header meaningful. */
+.data-table-scroll ui-table-scroll-area {
+    @apply max-h-[65vh];
+}
+
+/* The card has no padding of its own, so the pager provides its own gutter. */
+.data-table-card [data-flux-pagination] {
+    @apply px-5 pt-3 pb-4;
+}
+
+.data-table [data-flux-column],
+.data-table [data-flux-cell] {
+    @apply overflow-hidden px-4! text-ellipsis;
+}
+
+.data-table [data-flux-column]:first-child,
+.data-table [data-flux-cell]:first-child {
+    padding-inline-start: 1.25rem;
+}
+
+.data-table [data-flux-column]:last-child,
+.data-table [data-flux-cell]:last-child {
+    padding-inline-end: 1.25rem;
+}
+
+/* An opaque header: border-separate would otherwise let scrolled rows show through. */
+.data-table [data-flux-column] {
+    @apply sticky top-0 z-20 bg-zinc-50 py-3.5! text-xs font-semibold tracking-wide text-zinc-500 uppercase;
+}
+
+.dark .data-table [data-flux-column] {
+    @apply bg-zinc-900 text-zinc-400;
+}
+
+.data-table [data-flux-cell] {
+    @apply py-3.5! transition-colors duration-150;
+}
+
+.data-table [data-flux-row]:nth-child(even) [data-flux-cell] {
+    @apply bg-zinc-50/70;
+}
+
+.dark .data-table [data-flux-row]:nth-child(even) [data-flux-cell] {
+    @apply bg-white/[0.03];
+}
+
+.data-table [data-flux-row]:hover [data-flux-cell] {
+    @apply bg-brand-50/70;
+}
+
+.dark .data-table [data-flux-row]:hover [data-flux-cell] {
+    @apply bg-brand-500/10;
+}
+
+/* ---------------------------------------------------------------------------
+   Detail modals: wider surface, a real overlay, and a longer entrance than the
+   default 75ms fade.
+   --------------------------------------------------------------------------- */
+.detail-modal {
+    @apply max-w-3xl! rounded-2xl! p-6! sm:w-[min(48rem,calc(100vw-2rem))] sm:p-8!;
+}
+
+.detail-modal-sm {
+    @apply max-w-md! sm:w-[min(28rem,calc(100vw-2rem))];
+}
+
+[data-flux-modal] > dialog::backdrop {
+    background-color: rgba(9, 9, 11, 0.55);
+    backdrop-filter: blur(6px);
+}
+
+[data-flux-modal] > dialog,
+[data-flux-modal] > dialog::backdrop {
+    transition: all 0.25s cubic-bezier(0.32, 0.72, 0, 1) allow-discrete;
+}
+
+[data-flux-modal] > dialog:not([data-flux-flyout]) {
+    transform: scale(0.96) translateY(12px);
+}
+
+[data-flux-modal] > dialog[open]:not([data-flux-flyout]) {
+    transform: scale(1) translateY(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+    [data-flux-modal] > dialog:not([data-flux-flyout]),
+    [data-flux-modal] > dialog[open]:not([data-flux-flyout]) {
+        transform: none;
+    }
 }

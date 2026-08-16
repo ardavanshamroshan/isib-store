@@ -55,15 +55,6 @@ new #[Layout('layouts::admin')] #[Title('Delivery attempts')] class extends Comp
             unset($this->viewingDelivery);
         }
     }
-
-    public function statusColor(string $status): string
-    {
-        return match ($status) {
-            'succeeded' => 'green',
-            'failed' => 'red',
-            default => 'amber',
-        };
-    }
 }; ?>
 
 <div class="space-y-6">
@@ -72,30 +63,30 @@ new #[Layout('layouts::admin')] #[Title('Delivery attempts')] class extends Comp
         <flux:text class="mt-1">{{ __('Retry history managed by the Delivery module.') }}</flux:text>
     </div>
 
-    <flux:card class="space-y-4">
-        <flux:table :paginate="$this->deliveries">
-            <flux:table.columns>
-                <flux:table.column>{{ __('ID') }}</flux:table.column>
-                <flux:table.column>{{ __('Order') }}</flux:table.column>
-                <flux:table.column>{{ __('Customer') }}</flux:table.column>
-                <flux:table.column>{{ __('Attempt') }}</flux:table.column>
-                <flux:table.column>{{ __('Status') }}</flux:table.column>
-                <flux:table.column></flux:table.column>
+    <flux:card class="data-table-card">
+        <flux:table :paginate="$this->deliveries" class="data-table" container:class="data-table-scroll">
+            <flux:table.columns sticky>
+                <flux:table.column class="w-20">{{ __('ID') }}</flux:table.column>
+                <flux:table.column class="w-24">{{ __('Order') }}</flux:table.column>
+                <flux:table.column class="w-64">{{ __('Customer') }}</flux:table.column>
+                <flux:table.column class="w-28" align="center">{{ __('Attempt') }}</flux:table.column>
+                <flux:table.column class="w-36">{{ __('Status') }}</flux:table.column>
+                <flux:table.column class="w-28" align="end">{{ __('Actions') }}</flux:table.column>
             </flux:table.columns>
 
             <flux:table.rows>
                 @forelse ($this->deliveries as $delivery)
                     <flux:table.row :key="$delivery->id">
-                        <flux:table.cell>{{ $delivery->id }}</flux:table.cell>
+                        <flux:table.cell variant="strong">#{{ $delivery->id }}</flux:table.cell>
                         <flux:table.cell>#{{ $delivery->order_id }}</flux:table.cell>
-                        <flux:table.cell>{{ $delivery->order?->user?->email }}</flux:table.cell>
-                        <flux:table.cell>{{ $delivery->attempt_number }}</flux:table.cell>
+                        <flux:table.cell class="truncate">{{ $delivery->order?->user?->email }}</flux:table.cell>
+                        <flux:table.cell align="center">{{ $delivery->attempt_number }}</flux:table.cell>
                         <flux:table.cell>
-                            <flux:badge size="sm" :color="$this->statusColor($delivery->status->value)">
-                                {{ $delivery->status->value }}
+                            <flux:badge size="sm" :color="$delivery->status->getColor()">
+                                {{ $delivery->status->getLabel() }}
                             </flux:badge>
                         </flux:table.cell>
-                        <flux:table.cell>
+                        <flux:table.cell align="end">
                             <flux:button size="sm" variant="ghost" wire:click="viewDelivery({{ $delivery->id }})">
                                 {{ __('View') }}
                             </flux:button>
@@ -103,50 +94,62 @@ new #[Layout('layouts::admin')] #[Title('Delivery attempts')] class extends Comp
                     </flux:table.row>
                 @empty
                     <flux:table.row>
-                        <flux:table.cell colspan="6">{{ __('No delivery attempts yet.') }}</flux:table.cell>
+                        <flux:table.cell colspan="6" class="text-center">{{ __('No delivery attempts yet.') }}</flux:table.cell>
                     </flux:table.row>
                 @endforelse
             </flux:table.rows>
         </flux:table>
     </flux:card>
 
-    <flux:modal wire:model="showDeliveryDialog">
+    <flux:modal wire:model="showDeliveryDialog" class="detail-modal">
         @if ($this->viewingDelivery)
-            <div class="space-y-4">
-                <flux:heading size="lg">{{ __('Delivery attempt #:id', ['id' => $this->viewingDelivery->id]) }}</flux:heading>
+            <div class="space-y-6">
+                <div class="detail-modal-head">
+                    <flux:heading size="lg">
+                        {{ __('Delivery attempt #:id', ['id' => $this->viewingDelivery->id]) }}
+                    </flux:heading>
+                    <flux:text size="sm">{{ $this->viewingDelivery->created_at?->diffForHumans() }}</flux:text>
+                </div>
 
-                <dl class="grid gap-3 text-sm sm:grid-cols-2">
-                    <div>
-                        <flux:text size="sm">{{ __('Order') }}</flux:text>
-                        <flux:heading size="sm">#{{ $this->viewingDelivery->order_id }}</flux:heading>
+                <dl class="detail-grid">
+                    <div class="detail-item">
+                        <dt>{{ __('Order') }}</dt>
+                        <dd><span class="detail-strong">#{{ $this->viewingDelivery->order_id }}</span></dd>
                     </div>
-                    <div>
-                        <flux:text size="sm">{{ __('Attempt') }}</flux:text>
-                        <flux:heading size="sm">{{ $this->viewingDelivery->attempt_number }}</flux:heading>
+
+                    <div class="detail-item">
+                        <dt>{{ __('Attempt') }}</dt>
+                        <dd><span class="detail-strong">{{ $this->viewingDelivery->attempt_number }}</span></dd>
                     </div>
-                    <div>
-                        <flux:text size="sm">{{ __('Status') }}</flux:text>
-                        <flux:badge size="sm" :color="$this->statusColor($this->viewingDelivery->status->value)">
-                            {{ $this->viewingDelivery->status->value }}
-                        </flux:badge>
+
+                    <div class="detail-item">
+                        <dt>{{ __('Status') }}</dt>
+                        <dd>
+                            <flux:badge size="sm" :color="$this->viewingDelivery->status->getColor()">
+                                {{ $this->viewingDelivery->status->getLabel() }}
+                            </flux:badge>
+                        </dd>
                     </div>
-                    <div>
-                        <flux:text size="sm">{{ __('Customer') }}</flux:text>
-                        <flux:heading size="sm">{{ $this->viewingDelivery->order?->user?->email }}</flux:heading>
+
+                    <div class="detail-item">
+                        <dt>{{ __('Customer') }}</dt>
+                        <dd><span class="detail-strong">{{ $this->viewingDelivery->order?->user?->email }}</span></dd>
                     </div>
-                    <div class="sm:col-span-2">
-                        <flux:text size="sm">{{ __('Product') }}</flux:text>
-                        <flux:heading size="sm">{{ $this->viewingDelivery->order?->product?->name }}</flux:heading>
+
+                    <div class="detail-item sm:col-span-2">
+                        <dt>{{ __('Product') }}</dt>
+                        <dd><span class="detail-strong">{{ $this->viewingDelivery->order?->product?->name }}</span></dd>
                     </div>
+
                     @if (filled($this->viewingDelivery->error_message))
-                        <div class="sm:col-span-2">
-                            <flux:text size="sm">{{ __('Error') }}</flux:text>
-                            <flux:text>{{ $this->viewingDelivery->error_message }}</flux:text>
+                        <div class="detail-item sm:col-span-2">
+                            <dt>{{ __('Error') }}</dt>
+                            <dd><span class="detail-error">{{ $this->viewingDelivery->error_message }}</span></dd>
                         </div>
                     @endif
                 </dl>
 
-                <div class="flex justify-end">
+                <div class="detail-modal-actions">
                     <flux:modal.close>
                         <flux:button variant="ghost">{{ __('Close') }}</flux:button>
                     </flux:modal.close>

@@ -113,8 +113,18 @@ new #[Layout('layouts::admin')] #[Title('Guide')] class extends Component
             wire:key="doc-{{ $this->doc['locale'] }}"
             x-data="{
                 active: @js($this->doc['sections'][0]['anchor'] ?? ''),
+                activeChild: '',
+                open(anchor) {
+                    this.active = anchor;
+                    this.activeChild = '';
+                },
+                openChild(parent, child) {
+                    this.active = parent;
+                    this.activeChild = child;
+                },
                 init() {
-                    const seen = new IntersectionObserver((entries) => {
+                    // Track the section in view so its child links reveal themselves.
+                    const sections = new IntersectionObserver((entries) => {
                         const visible = entries
                             .filter((entry) => entry.isIntersecting)
                             .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
@@ -124,7 +134,20 @@ new #[Layout('layouts::admin')] #[Title('Guide')] class extends Component
                         }
                     }, { rootMargin: '-12% 0px -70% 0px' });
 
-                    this.$el.querySelectorAll('[data-doc-section]').forEach((section) => seen.observe(section));
+                    this.$el.querySelectorAll('[data-doc-section]').forEach((section) => sections.observe(section));
+
+                    // Sub-headings share the observer so the open child highlights too.
+                    const headings = new IntersectionObserver((entries) => {
+                        const visible = entries
+                            .filter((entry) => entry.isIntersecting)
+                            .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+
+                        if (visible.length) {
+                            this.activeChild = visible[0].target.id;
+                        }
+                    }, { rootMargin: '-15% 0px -70% 0px' });
+
+                    this.$el.querySelectorAll('[data-doc-section] article h3[id]').forEach((h) => headings.observe(h));
                 },
             }"
         >
@@ -133,26 +156,48 @@ new #[Layout('layouts::admin')] #[Title('Guide')] class extends Component
 
                 <nav class="doc-toc" data-test="doc-toc">
                     @foreach ($this->doc['sections'] as $section)
-                        <a
-                            href="#{{ $section['anchor'] }}"
-                            class="doc-toc-link"
-                            @click="active = '{{ $section['anchor'] }}'"
-                            :class="active === '{{ $section['anchor'] }}' ? 'doc-toc-link-active' : ''"
-                        >
-                            <span class="doc-toc-bullet"></span>
-                            <span class="truncate">{{ $section['title'] }}</span>
-                        </a>
+                        @php($hasChildren = $section['children'] !== [])
 
-                        @foreach ($section['children'] as $child)
+                        <div class="doc-toc-group" @if ($hasChildren) data-has-children @endif>
                             <a
-                                href="#{{ $child['anchor'] }}"
-                                class="doc-toc-link doc-toc-link-sub"
-                                @click="active = '{{ $section['anchor'] }}'"
-                                :class="active === '{{ $section['anchor'] }}' ? 'doc-toc-link-sub-active' : ''"
+                                href="#{{ $section['anchor'] }}"
+                                class="doc-toc-link"
+                                @click="open('{{ $section['anchor'] }}')"
+                                :class="active === '{{ $section['anchor'] }}' ? 'doc-toc-link-active' : ''"
                             >
-                                <span class="truncate">{{ $child['title'] }}</span>
+                                <span class="doc-toc-bullet"></span>
+                                <span class="truncate">{{ $section['title'] }}</span>
+
+                                @if ($hasChildren)
+                                    <flux:icon.chevron-down
+                                        class="doc-toc-chevron"
+                                        :class="active === '{{ $section['anchor'] }}' ? 'doc-toc-chevron-open' : ''"
+                                    />
+                                @endif
                             </a>
-                        @endforeach
+
+                            @if ($hasChildren)
+                                {{-- Children collapse until their section is the one in view. --}}
+                                <div
+                                    class="doc-toc-children"
+                                    :class="active === '{{ $section['anchor'] }}' ? 'doc-toc-children-open' : ''"
+                                >
+                                    <div class="doc-toc-children-inner">
+                                        @foreach ($section['children'] as $child)
+                                            <a
+                                                href="#{{ $child['anchor'] }}"
+                                                class="doc-toc-link doc-toc-link-sub"
+                                                @click="openChild('{{ $section['anchor'] }}', '{{ $child['anchor'] }}')"
+                                                :class="activeChild === '{{ $child['anchor'] }}' ? 'doc-toc-link-sub-active' : ''"
+                                            >
+                                                <span class="doc-toc-sub-dot"></span>
+                                                <span class="truncate">{{ $child['title'] }}</span>
+                                            </a>
+                                        @endforeach
+                                    </div>
+                                </div>
+                            @endif
+                        </div>
                     @endforeach
                 </nav>
             </flux:card>
