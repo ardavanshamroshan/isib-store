@@ -500,6 +500,25 @@ php artisan test --compact --filter='BusinessEventLogging|BusinessLogPanel'
 tail -f storage/logs/business.log | grep 'order.created\|payment.received\|delivery.'
 ```
 
+#### Redis product catalog cache
+
+`ProductCatalogService` caches the public catalog under `products:list` (Laravel Cache → Redis in production; array driver in tests).
+
+| Cached | Not cached (intentionally) |
+| --- | --- |
+| `GET /api/products` rows (`id`, `name`, `price`, display `stock`) | Inventory **availability** for checkout (live `lockForUpdate` in `CheckoutService`) |
+| | Checkout / idempotency decisions |
+| | Payment status / webhook outcomes |
+
+**Invalidation:** `ProductObserver` forgets the key on `saved` / `deleted`. Checkout stock drops use `Product::decrementStock()` because Eloquent `decrement()` skips model events — that method forgets the list explicitly.
+
+**Why:** catalog browsing is read-heavy and tolerates brief display lag. Selling decisions must never trust a cache — stale stock ⇒ oversell.
+
+```bash
+php artisan test --compact --filter=ProductCatalogCache
+redis-cli GET '*products:list*'   # key shape depends on CACHE_PREFIX
+```
+
 Verify:
 
 ```bash

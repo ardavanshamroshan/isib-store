@@ -46,7 +46,7 @@ class CheckoutService
                 $this->ensureInStock($product);
 
                 $order = $this->createOrder->handle($user, $product, $idempotencyKey);
-                $product->decrement('stock');
+                $product->decrementStock();
 
                 return $order;
             });
