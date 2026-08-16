@@ -46,7 +46,9 @@ class PaymentWebhookService
                     'delivery_status' => OrderDeliveryStatus::Processing,
                 ]);
 
-                DeliverOrderJob::dispatch($order->id);
+                // afterCommit: job must not run against uncommitted payment/order rows.
+                // Dispatch only — never wait for delivery to finish (webhook stays fast).
+                DeliverOrderJob::dispatch($order->id)->afterCommit();
             }
 
             if ($status === PaymentStatus::Failed) {

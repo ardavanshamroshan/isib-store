@@ -335,6 +335,55 @@ curl -s -X POST "$APP_URL/api/webhooks/payment" \
 php artisan test --compact --filter=PaymentWebhook
 ```
 
+#### Async account delivery (Redis queue)
+
+After a successful payment webhook, `DeliverOrderJob` is **dispatched** (not run inline). The webhook returns immediately; a worker delivers the digital account in the background.
+
+| Concern | Choice |
+| --- | --- |
+| Driver | Redis (`QUEUE_CONNECTION=redis`) |
+| Job | `Modules\Delivery\Jobs\DeliverOrderJob` |
+| Provider | `SimulatedAccountDeliveryService` — ~200ms latency, ~30% random failure |
+| Tries | 3 |
+| Backoff | `[1, 5, 15]` seconds (exponential) |
+| Exhausted | `failed()` → `orders.delivery_status = failed` |
+| Horizon | **Not installed** — use `queue:work` / `queue:failed` for local ops |
+
+**Sync vs async:** Sync would call the provider inside the webhook HTTP request. Async puts work on Redis and lets a worker process it later — HTTP stays fast and failures retry without blocking the gateway.
+
+**Why a background job:** Delivery has latency and flakiness. Coupling it to the webhook risks gateway timeouts, duplicate callbacks, and lost ACKs. Queue isolates that risk.
+
+**Horizon (ops note, not used here):** Horizon would add a Redis-queue dashboard (throughput, wait time, failed jobs, balancing). We skip it for this assignment; `php artisan queue:work redis` + `queue:failed` cover the same path locally.
+
+```bash
+# process jobs (Redis must be up)
+php artisan queue:work redis --tries=3 --backoff=1,5,15
+
+# inspect / retry failures
+php artisan queue:failed
+php artisan queue:retry all
+```
+
+**Failure simulation**
+
+1. Start a worker: `php artisan queue:work redis`
+2. Fire a signed success webhook for a paid order
+3. Watch worker: ~30% of attempts throw; Laravel retries with backoff
+4. After 3 exhausted failures → order `delivery_status=failed`, rows in `delivery_attempts`
+5. Or force fail in tests by mocking `SimulatedAccountDeliveryService`
+
+```bash
+php artisan test --compact --filter=DeliverOrderJob
+```
+
+**Checklist**
+
+- [ ] Webhook HTTP does not wait on delivery (`Bus::fake` / response returns while job queued)
+- [ ] Success path → `delivered` + succeeded `delivery_attempts` row
+- [ ] Throw path → attempt recorded, exception rethrown for retry
+- [ ] `failed()` after exhaustion → `delivery_status=failed`
+- [ ] Already-delivered orders are no-ops
+
 Verify:
 
 ```bash
