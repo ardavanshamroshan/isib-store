@@ -1,5 +1,5 @@
 @props([
-    'email' => 'admin@example.com',
+    'email' => 'admin@isib.test',
     'password' => 'password',
 ])
 
