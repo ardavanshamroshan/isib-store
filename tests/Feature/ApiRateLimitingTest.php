@@ -27,7 +27,7 @@ test('checkout returns 429 after the per-user rate limit is exceeded', function 
     $product = Product::factory()->withStock(10)->create();
 
     $this->actingAs($user)
-        ->postJson('/api/orders/checkout', [
+        ->postJson('/api/v1/orders/checkout', [
             'product_id' => $product->id,
         ], [
             'Idempotency-Key' => 'rate-limit-checkout-1',
@@ -35,7 +35,7 @@ test('checkout returns 429 after the per-user rate limit is exceeded', function 
         ->assertCreated();
 
     $this->actingAs($user)
-        ->postJson('/api/orders/checkout', [
+        ->postJson('/api/v1/orders/checkout', [
             'product_id' => $product->id,
         ], [
             'Idempotency-Key' => 'rate-limit-checkout-2',
@@ -43,7 +43,7 @@ test('checkout returns 429 after the per-user rate limit is exceeded', function 
         ->assertCreated();
 
     $this->actingAs($user)
-        ->postJson('/api/orders/checkout', [
+        ->postJson('/api/v1/orders/checkout', [
             'product_id' => $product->id,
         ], [
             'Idempotency-Key' => 'rate-limit-checkout-3',
@@ -61,15 +61,15 @@ test('payment webhook returns 429 after the per-ip rate limit is exceeded', func
     ], JSON_THROW_ON_ERROR);
 
     // Invalid signatures still count — throttle runs before HMAC verify.
-    $this->postJson('/api/webhooks/payment', json_decode($payload, true), [
+    $this->postJson('/api/v1/webhooks/payment', json_decode($payload, true), [
         'X-Signature' => 'bad-signature-1',
     ])->assertUnauthorized();
 
-    $this->postJson('/api/webhooks/payment', json_decode($payload, true), [
+    $this->postJson('/api/v1/webhooks/payment', json_decode($payload, true), [
         'X-Signature' => 'bad-signature-2',
     ])->assertUnauthorized();
 
-    $this->postJson('/api/webhooks/payment', json_decode($payload, true), [
+    $this->postJson('/api/v1/webhooks/payment', json_decode($payload, true), [
         'X-Signature' => 'bad-signature-3',
     ])->assertTooManyRequests();
 });

@@ -72,10 +72,10 @@ test('checkout endpoint is idempotent via Idempotency-Key header', function () {
     $headers = ['Idempotency-Key' => 'checkout-request-123'];
 
     $first = $this->actingAs($user)
-        ->postJson('/api/orders/checkout', $payload, $headers);
+        ->postJson('/api/v1/orders/checkout', $payload, $headers);
 
     $second = $this->actingAs($user)
-        ->postJson('/api/orders/checkout', $payload, $headers);
+        ->postJson('/api/v1/orders/checkout', $payload, $headers);
 
     $first->assertCreated()
         ->assertJsonPath('data.idempotency_key', 'checkout-request-123');
@@ -92,7 +92,7 @@ test('checkout endpoint requires Idempotency-Key header', function () {
     $product = Product::factory()->withStock(1)->create();
 
     $this->actingAs($user)
-        ->postJson('/api/orders/checkout', ['product_id' => $product->id])
+        ->postJson('/api/v1/orders/checkout', ['product_id' => $product->id])
         ->assertUnprocessable()
         ->assertJsonValidationErrors(['idempotency_key']);
 });

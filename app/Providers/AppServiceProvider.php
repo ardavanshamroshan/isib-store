@@ -31,6 +31,20 @@ class AppServiceProvider extends ServiceProvider
         $this->configureDefaults();
         $this->configureRateLimiting();
         $this->configureAuthorization();
+        $this->configureApiDocumentation();
+    }
+
+    /**
+     * Scramble OpenAPI access. Route selection stays on the default
+     * `scramble.api_path` matcher (api/v1), so only real API routes are documented.
+     */
+    protected function configureApiDocumentation(): void
+    {
+        // Docs UI is local-open by default; elsewhere admins (and tests) may view.
+        Gate::define('viewApiDocs', function (?User $user): bool {
+            return app()->environment('local', 'testing')
+                || ($user?->isAdmin() ?? false);
+        });
     }
 
     /**

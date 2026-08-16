@@ -229,7 +229,7 @@ php artisan tinker
 Retries must not create a second order. Clients send:
 
 ```http
-POST /api/orders/checkout
+POST /api/v1/orders/checkout
 Idempotency-Key: checkout-request-123
 Content-Type: application/json
 
@@ -272,14 +272,14 @@ Rules live in `Modules\Order\Policies\OrderPolicy` — **not** `if ($order->user
 Registration: `#[UsePolicy(OrderPolicy::class)]` on `Order`. Admin short-circuit via `before()`. Routes use `can:view,order` (etc.) middleware; controllers call `$this->authorize(...)`.
 
 ```http
-GET  /api/orders/{order}
-POST /api/orders/{order}/cancel
-POST /api/orders/{order}/refund
+GET  /api/v1/orders/{order}
+POST /api/v1/orders/{order}/cancel
+POST /api/v1/orders/{order}/refund
 ```
 
 | Concept | Meaning |
 | --- | --- |
-| Authentication | Who are you? (`auth` middleware) |
+| Authentication | Who are you? (`auth:sanctum` bearer token) |
 | Authorization | What may you do? (Policy / `can` / Gate) |
 | Why Policy | One place for rules; reusable from HTTP, services, Blade; testable without copying `user_id` checks |
 | Scaling roles | Extend `before()` / `isAdmin()` → roles/permissions later; abilities stay stable |
@@ -330,10 +330,10 @@ php artisan test --compact --filter=Oversell
 
 #### Payment webhook (HMAC)
 
-Gateway confirms payment via `POST /api/webhooks/payment`. **Never trust the body until the signature is verified.**
+Gateway confirms payment via `POST /api/v1/webhooks/payment`. **Never trust the body until the signature is verified.**
 
 ```http
-POST /api/webhooks/payment
+POST /api/v1/webhooks/payment
 Content-Type: application/json
 X-Signature: <hmac_sha256_hex>
 
@@ -346,7 +346,7 @@ Sign with shared secret from env (`PAYMENT_WEBHOOK_SECRET` → `config('services
 # example signature (macOS / Linux)
 BODY='{"order_id":1,"transaction_id":"txn_123","status":"succeeded"}'
 SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$PAYMENT_WEBHOOK_SECRET" | awk '{print $2}')
-curl -s -X POST "$APP_URL/api/webhooks/payment" \
+curl -s -X POST "$APP_URL/api/v1/webhooks/payment" \
   -H "Content-Type: application/json" \
   -H "X-Signature: $SIG" \
   -d "$BODY"
@@ -433,8 +433,8 @@ Laravel `RateLimiter` + `throttle:{name}` only — no extra packages. Named limi
 
 | Endpoint | Limiter | Key | Default | Why |
 | --- | --- | --- | --- | --- |
-| `POST /api/orders/checkout` | `checkout` | auth user id (else IP) | **10 / min** | Stops order spam / inventory lock abuse; buyer-scoped so one user cannot exhaust another’s budget |
-| `POST /api/webhooks/payment` | `payment-webhook` | IP | **60 / min** | Public URL — caps HMAC brute-force / flood; higher than checkout so a real gateway can retry bursts |
+| `POST /api/v1/orders/checkout` | `checkout` | auth user id (else IP) | **10 / min** | Stops order spam / inventory lock abuse; buyer-scoped so one user cannot exhaust another’s budget |
+| `POST /api/v1/webhooks/payment` | `payment-webhook` | IP | **60 / min** | Public URL — caps HMAC brute-force / flood; higher than checkout so a real gateway can retry bursts |
 
 **Why limits differ:** Checkout is authenticated and expensive (DB locks, stock). Webhook is unauthenticated and must still accept legitimate gateway retries, but forged signatures must burn an IP budget — throttle runs **before** HMAC verify.
 
@@ -443,7 +443,7 @@ Exceeded limit → **`429 Too Many Requests`**.
 ```bash
 # checkout (after auth cookie/token)
 for i in $(seq 1 12); do
-  curl -s -o /dev/null -w "%{http_code}\n" -X POST "$APP_URL/api/orders/checkout" \
+  curl -s -o /dev/null -w "%{http_code}\n" -X POST "$APP_URL/api/v1/orders/checkout" \
     -H "Content-Type: application/json" -H "Idempotency-Key: rl-$i" \
     -H "Cookie: …" -d '{"product_id":1}'
 done
@@ -451,7 +451,7 @@ done
 
 # webhook flood (invalid sig still counts)
 for i in $(seq 1 65); do
-  curl -s -o /dev/null -w "%{http_code}\n" -X POST "$APP_URL/api/webhooks/payment" \
+  curl -s -o /dev/null -w "%{http_code}\n" -X POST "$APP_URL/api/v1/webhooks/payment" \
     -H "Content-Type: application/json" -H "X-Signature: guess-$i" \
     -d '{"order_id":1,"transaction_id":"x","status":"succeeded"}'
 done
@@ -506,7 +506,7 @@ tail -f storage/logs/business.log | grep 'order.created\|payment.received\|deliv
 
 | Cached | Not cached (intentionally) |
 | --- | --- |
-| `GET /api/products` rows (`id`, `name`, `price`, display `stock`) | Inventory **availability** for checkout (live `lockForUpdate` in `CheckoutService`) |
+| `GET /api/v1/products` rows (`id`, `name`, `price`, display `stock`) | Inventory **availability** for checkout (live `lockForUpdate` in `CheckoutService`) |
 | | Checkout / idempotency decisions |
 | | Payment status / webhook outcomes |
 
@@ -548,4 +548,55 @@ Behavior tests (not private-method unit tests). Factories build state; HTTP/queu
 ```bash
 php artisan test --compact tests/Feature/CriticalDomainFlowsTest.php
 php artisan test --compact
+```
+
+#### API authentication (Laravel Sanctum)
+
+The JSON API (`/api/v1/*`) authenticates with **Sanctum bearer tokens**. The web app + admin panel keep their own session login (Fortify at `/login`) — the two flows are separate.
+
+| Endpoint | Auth | Purpose |
+| --- | --- | --- |
+| `POST /api/v1/auth/token` | public (`throttle:6,1`) | Exchange `email` + `password` for a token; device name comes from `User-Agent` |
+| `GET /api/v1/auth/user` | `auth:sanctum` | Current token owner |
+| `POST /api/v1/auth/logout` | `auth:sanctum` | Revoke the current token |
+
+Protected endpoints (orders) use `auth:sanctum`; the catalog, token issuance, and payment webhook stay public. Sanctum's guard also accepts a first-party session cookie (`sanctum.guard = ['web']`), so the browser SPA and mobile/API clients share one guard.
+
+```bash
+# 1. Get a token
+curl -s -X POST "$APP_URL/api/v1/auth/token" \
+  -H "Accept: application/json" \
+  -H "User-Agent: iSib CLI/1.0" \
+  -d "email=user@example.com&password=secret"
+
+# 2. Call a protected endpoint
+curl -s "$APP_URL/api/v1/orders" \
+  -H "Accept: application/json" \
+  -H "Authorization: Bearer <token>"
+```
+
+Missing/invalid token → `401`. Token brute-force is throttled at the issuance endpoint; wrong credentials return `422` with a constant message (never leaks whether the email exists).
+
+```bash
+php artisan test --compact --filter=ApiTokenAuth
+```
+
+#### API documentation (Scramble / OpenAPI)
+
+[dedoc/scramble](https://scramble.dedoc.co) generates OpenAPI 3.1 from routes, Form Requests, API Resources, and a few attributes (`HeaderParameter`, `Response`) where inference cannot see custom headers.
+
+| Surface | URL |
+| --- | --- |
+| Docs UI | https://isib.test/docs/api |
+| OpenAPI JSON | https://isib.test/docs/api.json |
+
+Documented: catalog, checkout, orders list/show/cancel/refund, and the payment webhook — the `/api/v1/*` surface only. Web UI routes (Fortify `/login`, Livewire `/dashboard/*` and `/settings/*`) are browser routes and intentionally stay out of the OpenAPI document.
+
+Versioning: every API route is served under `/api/v1`, applied once via `apiPrefix` in `bootstrap/app.php`; module route files stay version-agnostic and are registered centrally from `routes/api.php`.
+
+Access: open in `local`; elsewhere `viewApiDocs` allows admins (and the `testing` env for Pest).
+
+```bash
+php artisan test --compact --filter=ApiDocumentation
+open https://isib.test/docs/api
 ```

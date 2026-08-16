@@ -94,3 +94,31 @@ test('guest cannot view orders', function () {
     $this->getJson(route('api.orders.show', $order))
         ->assertUnauthorized();
 });
+
+test('customers list only their own orders on the orders index', function () {
+    $customer = User::factory()->create();
+    $own = Order::factory()->for($customer)->create();
+    $other = Order::factory()->create();
+
+    $ids = collect($this->actingAs($customer)
+        ->getJson(route('api.orders.index'))
+        ->assertOk()
+        ->json('data'))->pluck('id');
+
+    expect($ids)->toContain($own->id)
+        ->and($ids)->not->toContain($other->id);
+});
+
+test('admins list every order on the orders index', function () {
+    $admin = User::factory()->admin()->create();
+    $first = Order::factory()->create();
+    $second = Order::factory()->create();
+
+    $ids = collect($this->actingAs($admin)
+        ->getJson(route('api.orders.index'))
+        ->assertOk()
+        ->json('data'))->pluck('id');
+
+    expect($ids)->toContain($first->id)
+        ->and($ids)->toContain($second->id);
+});

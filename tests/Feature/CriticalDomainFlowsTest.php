@@ -35,7 +35,7 @@ test('successful checkout creates a pending order and decreases stock', function
     $product = Product::factory()->withStock(3)->create(['price' => '49.00']);
 
     $this->actingAs($user)
-        ->postJson('/api/orders/checkout', [
+        ->postJson('/api/v1/orders/checkout', [
             'product_id' => $product->id,
         ], [
             'Idempotency-Key' => 'flow-checkout-ok',
@@ -58,7 +58,7 @@ test('insufficient inventory rejects checkout without creating an order', functi
     $product = Product::factory()->outOfStock()->create();
 
     $this->actingAs($user)
-        ->postJson('/api/orders/checkout', [
+        ->postJson('/api/v1/orders/checkout', [
             'product_id' => $product->id,
         ], [
             'Idempotency-Key' => 'flow-checkout-empty',
@@ -111,11 +111,11 @@ test('same idempotency key returns the same order without double-charging stock'
     $payload = ['product_id' => $product->id];
 
     $first = $this->actingAs($user)
-        ->postJson('/api/orders/checkout', $payload, $headers)
+        ->postJson('/api/v1/orders/checkout', $payload, $headers)
         ->assertCreated();
 
     $second = $this->actingAs($user)
-        ->postJson('/api/orders/checkout', $payload, $headers)
+        ->postJson('/api/v1/orders/checkout', $payload, $headers)
         ->assertOk();
 
     expect($second->json('data.id'))->toBe($first->json('data.id'))
@@ -133,7 +133,7 @@ test('invalid payment webhook signature returns 401', function () {
 
     $order = Order::factory()->create();
 
-    $this->postJson('/api/webhooks/payment', [
+    $this->postJson('/api/v1/webhooks/payment', [
         'order_id' => $order->id,
         'transaction_id' => 'txn_bad_sig',
         'status' => PaymentStatus::Succeeded->value,
@@ -158,7 +158,7 @@ test('valid payment webhook updates payment and dispatches delivery', function (
 
     $this->call(
         'POST',
-        '/api/webhooks/payment',
+        '/api/v1/webhooks/payment',
         server: [
             'CONTENT_TYPE' => 'application/json',
             'HTTP_X_SIGNATURE' => hash_hmac('sha256', $payload, 'flow-webhook-secret'),

@@ -1,5 +1,7 @@
 <?php
 
+use Modules\User\Models\User;
+
 return [
 
     /*
@@ -40,6 +42,13 @@ return [
             'driver' => 'session',
             'provider' => 'users',
         ],
+
+        // Token guard for the versioned JSON API (/api/v1). Bearer tokens are
+        // issued by POST /api/v1/auth/token and verified by Laravel Sanctum.
+        'sanctum' => [
+            'driver' => 'sanctum',
+            'provider' => 'users',
+        ],
     ],
 
     /*
@@ -64,7 +73,7 @@ return [
             'driver' => 'eloquent',
 
             // Dynamic model import from .env (see AUTH_MODEL in README / .env.example). Default: \App\Models\User
-            'model' => env('AUTH_MODEL', \Modules\User\Models\User::class),
+            'model' => env('AUTH_MODEL', User::class),
         ],
 
         // 'users' => [

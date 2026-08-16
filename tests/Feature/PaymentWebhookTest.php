@@ -29,7 +29,7 @@ test('invalid webhook signature is rejected with 401', function () {
         'status' => 'succeeded',
     ], JSON_THROW_ON_ERROR);
 
-    $this->postJson('/api/webhooks/payment', json_decode($payload, true), [
+    $this->postJson('/api/v1/webhooks/payment', json_decode($payload, true), [
         'X-Signature' => 'not-a-valid-signature',
     ])->assertUnauthorized();
 
@@ -40,7 +40,7 @@ test('invalid webhook signature is rejected with 401', function () {
 test('missing webhook signature is rejected with 401', function () {
     $order = Order::factory()->create();
 
-    $this->postJson('/api/webhooks/payment', [
+    $this->postJson('/api/v1/webhooks/payment', [
         'order_id' => $order->id,
         'transaction_id' => 'txn_missing_sig',
         'status' => 'succeeded',
@@ -62,7 +62,7 @@ test('valid webhook updates payment and dispatches delivery job', function () {
 
     $this->call(
         'POST',
-        '/api/webhooks/payment',
+        '/api/v1/webhooks/payment',
         server: [
             'CONTENT_TYPE' => 'application/json',
             'HTTP_X_SIGNATURE' => signWebhookPayload($payload),
@@ -96,8 +96,8 @@ test('duplicate succeeded webhook does not dispatch delivery twice', function ()
         'HTTP_X_SIGNATURE' => signWebhookPayload($payload),
     ];
 
-    $this->call('POST', '/api/webhooks/payment', server: $headers, content: $payload)->assertOk();
-    $this->call('POST', '/api/webhooks/payment', server: $headers, content: $payload)->assertOk();
+    $this->call('POST', '/api/v1/webhooks/payment', server: $headers, content: $payload)->assertOk();
+    $this->call('POST', '/api/v1/webhooks/payment', server: $headers, content: $payload)->assertOk();
 
     Bus::assertDispatchedTimes(DeliverOrderJob::class, 1);
     expect(Payment::query()->where('transaction_id', 'txn_dup')->count())->toBe(1);
