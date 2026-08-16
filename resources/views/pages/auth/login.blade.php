@@ -5,12 +5,12 @@
         <!-- Session Status -->
         <x-auth-session-status class="text-center" :status="session('status')" />
 
-
         <form method="POST" action="{{ route('login.store') }}" class="flex flex-col gap-6">
             @csrf
 
             <!-- Email Address -->
             <flux:input
+                id="email"
                 name="email"
                 :label="__('Email address')"
                 :value="old('email')"
@@ -24,6 +24,7 @@
             <!-- Password -->
             <div class="relative">
                 <flux:input
+                    id="password"
                     name="password"
                     :label="__('Password')"
                     type="password"
@@ -49,6 +50,8 @@
                 </flux:button>
             </div>
         </form>
+
+        <x-demo-credentials />
 
         <div class="space-x-1 text-sm text-center rtl:space-x-reverse text-zinc-600 dark:text-zinc-400">
             <span>{{ __('Don\'t have an account?') }}</span>

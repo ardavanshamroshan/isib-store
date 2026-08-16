@@ -1,5 +1,11 @@
+@php($direction = \App\Support\Direction::current())
+
 <!DOCTYPE html>
-<html lang="{{ str_replace('_', '-', app()->getLocale()) }}" class="dark">
+<html
+    lang="{{ str_replace('_', '-', app()->getLocale()) }}"
+    dir="{{ $direction }}"
+    class="dark"
+>
     <head>
         @include('partials.head')
     </head>

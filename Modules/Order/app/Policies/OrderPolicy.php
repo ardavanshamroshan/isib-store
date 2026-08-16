@@ -21,6 +21,14 @@ class OrderPolicy
     }
 
     /**
+     * Admin panel order index — customers have no list access.
+     */
+    public function viewAny(User $user): bool
+    {
+        return false;
+    }
+
+    /**
      * Customer may only view their own orders.
      */
     public function view(User $user, Order $order): bool

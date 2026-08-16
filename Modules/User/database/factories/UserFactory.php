@@ -45,7 +45,7 @@ class UserFactory extends Factory
     }
 
     /**
-     * Privileged operator — can view/cancel/refund any order via OrderPolicy.
+     * Privileged operator — admin panel access and any-order Policy abilities.
      */
     public function admin(): static
     {
