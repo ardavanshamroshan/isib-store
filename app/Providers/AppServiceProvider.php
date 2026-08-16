@@ -7,9 +7,11 @@ use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
+use Modules\User\Models\User;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -28,6 +30,17 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->configureDefaults();
         $this->configureRateLimiting();
+        $this->configureAuthorization();
+    }
+
+    /**
+     * Abilities that guard resources without an Eloquent model behind them.
+     */
+    protected function configureAuthorization(): void
+    {
+        // The business log exposes order and customer identifiers, and it can be
+        // wiped from the panel, so reading it stays an operator-only ability.
+        Gate::define('view-business-logs', fn (User $user): bool => $user->isAdmin());
     }
 
     /**

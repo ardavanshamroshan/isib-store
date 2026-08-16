@@ -17,11 +17,16 @@ use Illuminate\Support\Facades\Log;
 class BusinessEventLogger
 {
     /**
+     * Dedicated channel so business events stay out of the debug stack.
+     */
+    public const CHANNEL = 'business';
+
+    /**
      * @param  array<string, scalar|null>  $context
      */
     public function log(string $event, array $context = []): void
     {
-        Log::info($event, array_merge([
+        Log::channel(self::CHANNEL)->info($event, array_merge([
             'event' => $event,
         ], $context));
     }

@@ -470,7 +470,7 @@ php artisan test --compact --filter=ApiRateLimiting
 
 #### Structured business logging
 
-`App\Support\BusinessEventLogger` writes named events to Laravel’s log (`storage/logs/laravel.log`) with safe context only.
+`App\Support\BusinessEventLogger` writes named events to a dedicated `business` channel (`storage/logs/business.log`) with safe context only. The channel uses Monolog’s `JsonFormatter`, so every record is one JSON object per line — greppable locally and ingestible by ELK/Datadog without a parser.
 
 | Event | When |
 | --- | --- |
@@ -493,9 +493,11 @@ Example context shape: `{ event, order_id, user_id, status, … }`.
 | Production use | Reconstruct order lifecycle without DB archaeology |
 | Later | Ship same JSON lines to ELK / Datadog / CloudWatch — no code change beyond log channel |
 
+Admins read the channel at `/dashboard/logs` (sidebar → Developers → Business logs): monospace, LTR, whitespace-preserving JSON with syntax colors, plus download and clear actions. Reading and clearing are guarded by the `view-business-logs` gate.
+
 ```bash
-php artisan test --compact --filter=BusinessEventLogging
-tail -f storage/logs/laravel.log | grep 'order.created\|payment.received\|delivery.'
+php artisan test --compact --filter='BusinessEventLogging|BusinessLogPanel'
+tail -f storage/logs/business.log | grep 'order.created\|payment.received\|delivery.'
 ```
 
 Verify:

@@ -10,4 +10,5 @@ Route::middleware(['auth', 'verified', 'admin'])
         Route::livewire('/orders', 'pages::admin.orders')->name('admin.orders');
         Route::livewire('/payments', 'pages::admin.payments')->name('admin.payments');
         Route::livewire('/deliveries', 'pages::admin.deliveries')->name('admin.deliveries');
+        Route::livewire('/logs', 'pages::admin.logs')->name('admin.logs');
     });

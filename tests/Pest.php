@@ -1,6 +1,9 @@
 <?php
 
+use App\Services\Admin\BusinessLogService;
+use App\Support\BusinessEventLogger;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Log;
 use Tests\TestCase;
 
 /*
@@ -44,7 +47,34 @@ expect()->extend('toBeOne', function () {
 |
 */
 
-function something()
+/**
+ * Point the business log channel at a throwaway file and start from empty.
+ */
+function freshBusinessLog(): string
 {
-    // ..
+    $path = storage_path('logs/testing-business.log');
+
+    config(['logging.channels.'.BusinessEventLogger::CHANNEL.'.path' => $path]);
+    Log::forgetChannel(BusinessEventLogger::CHANNEL);
+
+    if (is_file($path)) {
+        unlink($path);
+    }
+
+    return $path;
+}
+
+/**
+ * @return list<array{level: string, event: string, logged_at: ?string, context: array<string, mixed>, body: string}>
+ */
+function businessLogEntries(): array
+{
+    return app(BusinessLogService::class)->entries();
+}
+
+function businessLogContents(): string
+{
+    $path = app(BusinessLogService::class)->path();
+
+    return is_file($path) ? (string) file_get_contents($path) : '';
 }

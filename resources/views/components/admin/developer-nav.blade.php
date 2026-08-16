@@ -1,6 +1,13 @@
 @php
     $developerItems = [
         [
+            'label' => __('Business logs'),
+            'href' => route('admin.logs'),
+            'icon' => 'document-text',
+            'external' => false,
+            'current' => request()->routeIs('admin.logs*'),
+        ],
+        [
             'label' => __('API documentation'),
             'href' => config('isib.links.api_docs'),
             'icon' => 'postman',
@@ -29,6 +36,7 @@
                 <flux:sidebar.item
                     :icon="$item['icon']"
                     :href="$item['href']"
+                    :current="$item['current'] ?? false"
                     :icon-trailing="$item['external'] ? 'arrow-up-left' : null"
                     :target="$item['external'] ? '_blank' : null"
                     :rel="$item['external'] ? 'noopener noreferrer' : null"

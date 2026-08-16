@@ -1,5 +1,6 @@
 <?php
 
+use Monolog\Formatter\JsonFormatter;
 use Monolog\Handler\NullHandler;
 use Monolog\Handler\StreamHandler;
 use Monolog\Handler\SyslogUdpHandler;
@@ -78,6 +79,26 @@ return [
             'path' => storage_path('logs/laravel.log'),
             'level' => env('LOG_LEVEL', 'debug'),
             'max_files' => 3,
+            'replace_placeholders' => true,
+        ],
+
+        /*
+         * Business events (order/payment/delivery) live here instead of the
+         * default stack: ops timelines must not be buried under debug noise,
+         * and the file can be shipped to ELK/Datadog on its own.
+         *
+         * JsonFormatter writes one JSON object per line, so every record is
+         * machine readable without regex-parsing a text line.
+         */
+        'business' => [
+            'driver' => 'single',
+            'path' => storage_path('logs/business.log'),
+            'level' => env('LOG_BUSINESS_LEVEL', 'info'),
+            'formatter' => JsonFormatter::class,
+            'formatter_with' => [
+                'batchMode' => JsonFormatter::BATCH_MODE_NEWLINES,
+                'appendNewline' => true,
+            ],
             'replace_placeholders' => true,
         ],
 
