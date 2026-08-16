@@ -3,6 +3,7 @@
 namespace Modules\Order\Services;
 
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
+use Modules\Order\Enums\OrderStatus;
 use Modules\Order\Models\Order;
 
 class AdminOrderService
@@ -28,5 +29,12 @@ class AdminOrderService
     public function count(): int
     {
         return Order::query()->count();
+    }
+
+    public function pendingCount(): int
+    {
+        return Order::query()
+            ->where('status', OrderStatus::Pending)
+            ->count();
     }
 }

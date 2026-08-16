@@ -4,6 +4,8 @@ namespace Modules\Delivery\Services;
 
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Modules\Delivery\Models\DeliveryAttempt;
+use Modules\Order\Enums\OrderDeliveryStatus;
+use Modules\Order\Models\Order;
 
 class AdminDeliveryService
 {
@@ -28,5 +30,15 @@ class AdminDeliveryService
     public function count(): int
     {
         return DeliveryAttempt::query()->count();
+    }
+
+    /**
+     * Orders whose delivery permanently failed after retries.
+     */
+    public function failedCount(): int
+    {
+        return Order::query()
+            ->where('delivery_status', OrderDeliveryStatus::Failed)
+            ->count();
     }
 }

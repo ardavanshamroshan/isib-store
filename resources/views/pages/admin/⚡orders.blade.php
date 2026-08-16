@@ -1,11 +1,16 @@
 <?php
 
+use Flux\Flux;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
 use Livewire\Component;
 use Livewire\WithPagination;
+use Modules\Order\Actions\CancelOrderAction;
+use Modules\Order\Actions\RefundOrderAction;
+use Modules\Order\Enums\OrderPaymentStatus;
+use Modules\Order\Enums\OrderStatus;
 use Modules\Order\Models\Order;
 use Modules\Order\Services\AdminOrderService;
 
@@ -46,6 +51,32 @@ new #[Layout('layouts::admin')] #[Title('Orders')] class extends Component
 
         $this->viewingOrderId = $order->id;
         $this->showOrderDialog = true;
+    }
+
+    public function cancelOrder(): void
+    {
+        $order = app(AdminOrderService::class)->findForAdmin((int) $this->viewingOrderId);
+
+        $this->authorize('cancel', $order);
+
+        app(CancelOrderAction::class)->handle($order);
+
+        unset($this->orders, $this->viewingOrder);
+
+        Flux::toast(variant: 'success', text: __('Order cancelled.'));
+    }
+
+    public function refundOrder(): void
+    {
+        $order = app(AdminOrderService::class)->findForAdmin((int) $this->viewingOrderId);
+
+        $this->authorize('refund', $order);
+
+        app(RefundOrderAction::class)->handle($order);
+
+        unset($this->orders, $this->viewingOrder);
+
+        Flux::toast(variant: 'success', text: __('Order refunded.'));
     }
 
     public function updatedShowOrderDialog(bool $value): void
@@ -118,7 +149,7 @@ new #[Layout('layouts::admin')] #[Title('Orders')] class extends Component
         </flux:table>
     </flux:card>
 
-    <flux:modal wire:model="showOrderDialog">
+    <flux:modal wire:model="showOrderDialog" class="max-w-lg">
         @if ($this->viewingOrder)
             <div class="space-y-4">
                 <flux:heading size="lg">{{ __('Order #:id', ['id' => $this->viewingOrder->id]) }}</flux:heading>
@@ -138,6 +169,18 @@ new #[Layout('layouts::admin')] #[Title('Orders')] class extends Component
                         <flux:heading size="sm">{{ number_format((float) $this->viewingOrder->amount, 2) }}</flux:heading>
                     </div>
                     <div>
+                        <flux:text size="sm">{{ __('Status') }}</flux:text>
+                        <flux:badge size="sm" :color="$this->statusColor($this->viewingOrder->status->value)">
+                            {{ $this->viewingOrder->status->value }}
+                        </flux:badge>
+                    </div>
+                    <div>
+                        <flux:text size="sm">{{ __('Payment') }}</flux:text>
+                        <flux:badge size="sm" :color="$this->statusColor($this->viewingOrder->payment_status->value)">
+                            {{ $this->viewingOrder->payment_status->value }}
+                        </flux:badge>
+                    </div>
+                    <div>
                         <flux:text size="sm">{{ __('Delivery') }}</flux:text>
                         <flux:badge size="sm" :color="$this->statusColor($this->viewingOrder->delivery_status->value)">
                             {{ $this->viewingOrder->delivery_status->value }}
@@ -149,7 +192,27 @@ new #[Layout('layouts::admin')] #[Title('Orders')] class extends Component
                     </div>
                 </dl>
 
-                <div class="flex justify-end">
+                <div class="flex flex-wrap justify-end gap-2">
+                    @if ($this->viewingOrder->status !== OrderStatus::Cancelled)
+                        <flux:button
+                            variant="danger"
+                            wire:click="cancelOrder"
+                            wire:confirm="{{ __('Cancel this order?') }}"
+                        >
+                            {{ __('Cancel order') }}
+                        </flux:button>
+                    @endif
+
+                    @if ($this->viewingOrder->payment_status === OrderPaymentStatus::Paid)
+                        <flux:button
+                            variant="filled"
+                            wire:click="refundOrder"
+                            wire:confirm="{{ __('Refund this order?') }}"
+                        >
+                            {{ __('Refund order') }}
+                        </flux:button>
+                    @endif
+
                     <flux:modal.close>
                         <flux:button variant="ghost">{{ __('Close') }}</flux:button>
                     </flux:modal.close>

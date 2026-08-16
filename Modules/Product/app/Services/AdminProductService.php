@@ -17,6 +17,22 @@ class AdminProductService
             ->paginate($perPage);
     }
 
+    public function findForAdmin(int $productId): Product
+    {
+        return Product::query()->findOrFail($productId);
+    }
+
+    /**
+     * Set absolute stock for admin inventory edits.
+     * Model `saved` fires → ProductObserver clears products:list cache.
+     */
+    public function updateStock(Product $product, int $stock): Product
+    {
+        $product->update(['stock' => $stock]);
+
+        return $product->refresh();
+    }
+
     public function count(): int
     {
         return Product::query()->count();

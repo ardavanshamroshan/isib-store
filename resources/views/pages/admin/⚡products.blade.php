@@ -1,9 +1,11 @@
 <?php
 
+use Flux\Flux;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Livewire\Attributes\Computed;
 use Livewire\Attributes\Layout;
 use Livewire\Attributes\Title;
+use Livewire\Attributes\Validate;
 use Livewire\Component;
 use Livewire\WithPagination;
 use Modules\Product\Models\Product;
@@ -12,6 +14,13 @@ use Modules\Product\Services\AdminProductService;
 new #[Layout('layouts::admin')] #[Title('Products')] class extends Component
 {
     use WithPagination;
+
+    public bool $showStockDialog = false;
+
+    public ?int $editingProductId = null;
+
+    #[Validate('required|integer|min:0|max:100000')]
+    public int $stock = 0;
 
     public function mount(): void
     {
@@ -22,6 +31,53 @@ new #[Layout('layouts::admin')] #[Title('Products')] class extends Component
     public function products(): LengthAwarePaginator
     {
         return app(AdminProductService::class)->paginate();
+    }
+
+    #[Computed]
+    public function editingProduct(): ?Product
+    {
+        if ($this->editingProductId === null) {
+            return null;
+        }
+
+        return app(AdminProductService::class)->findForAdmin($this->editingProductId);
+    }
+
+    public function editStock(int $productId): void
+    {
+        $product = app(AdminProductService::class)->findForAdmin($productId);
+
+        $this->authorize('update', $product);
+
+        $this->editingProductId = $product->id;
+        $this->stock = $product->stock;
+        $this->showStockDialog = true;
+    }
+
+    public function saveStock(): void
+    {
+        $product = app(AdminProductService::class)->findForAdmin((int) $this->editingProductId);
+
+        $this->authorize('update', $product);
+
+        $this->validate();
+
+        app(AdminProductService::class)->updateStock($product, $this->stock);
+
+        $this->showStockDialog = false;
+        $this->editingProductId = null;
+        unset($this->products, $this->editingProduct);
+
+        Flux::toast(variant: 'success', text: __('Inventory updated.'));
+    }
+
+    public function updatedShowStockDialog(bool $value): void
+    {
+        if (! $value) {
+            $this->editingProductId = null;
+            $this->resetValidation();
+            unset($this->editingProduct);
+        }
     }
 }; ?>
 
@@ -44,6 +100,7 @@ new #[Layout('layouts::admin')] #[Title('Products')] class extends Component
                 <flux:table.column>{{ __('Name') }}</flux:table.column>
                 <flux:table.column>{{ __('Price') }}</flux:table.column>
                 <flux:table.column>{{ __('Stock') }}</flux:table.column>
+                <flux:table.column></flux:table.column>
             </flux:table.columns>
 
             <flux:table.rows>
@@ -62,13 +119,40 @@ new #[Layout('layouts::admin')] #[Title('Products')] class extends Component
                                 {{ $product->stock }}
                             </flux:badge>
                         </flux:table.cell>
+                        <flux:table.cell>
+                            <flux:button size="sm" variant="ghost" wire:click="editStock({{ $product->id }})">
+                                {{ __('Update stock') }}
+                            </flux:button>
+                        </flux:table.cell>
                     </flux:table.row>
                 @empty
                     <flux:table.row>
-                        <flux:table.cell colspan="4">{{ __('No products yet.') }}</flux:table.cell>
+                        <flux:table.cell colspan="5">{{ __('No products yet.') }}</flux:table.cell>
                     </flux:table.row>
                 @endforelse
             </flux:table.rows>
         </flux:table>
     </flux:card>
+
+    <flux:modal wire:model="showStockDialog">
+        @if ($this->editingProduct)
+            <form wire:submit="saveStock" class="space-y-4">
+                <flux:heading size="lg">{{ __('Update stock') }}</flux:heading>
+                <flux:text>{{ $this->editingProduct->name }}</flux:text>
+
+                <flux:field>
+                    <flux:label>{{ __('Stock') }}</flux:label>
+                    <flux:input type="number" min="0" wire:model="stock" />
+                    <flux:error name="stock" />
+                </flux:field>
+
+                <div class="flex justify-end gap-2">
+                    <flux:modal.close>
+                        <flux:button type="button" variant="ghost">{{ __('Close') }}</flux:button>
+                    </flux:modal.close>
+                    <flux:button type="submit" variant="primary">{{ __('Save') }}</flux:button>
+                </div>
+            </form>
+        @endif
+    </flux:modal>
 </div>
