@@ -18,6 +18,7 @@
             'href' => config('isib.links.guide'),
             'icon' => 'book-open',
             'external' => false,
+            'current' => request()->routeIs('admin.docs*'),
         ],
         [
             'label' => __('GitHub repository'),

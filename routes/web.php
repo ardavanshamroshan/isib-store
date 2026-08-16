@@ -24,6 +24,15 @@ Route::middleware(['auth', 'verified'])->group(function () {
 });
 
 /*
+| Project documentation (README.md) rendered in the panel. Kept at /docs so it
+| sits next to Scramble's /docs/api without shadowing it.
+*/
+Route::middleware(['auth', 'verified', 'admin'])
+    ->group(function (): void {
+        Route::livewire('/docs', 'pages::admin.docs')->name('admin.docs');
+    });
+
+/*
 | Admin panel (Livewire UI) — browser-only, intentionally not part of the API.
 */
 Route::middleware(['auth', 'verified', 'admin'])

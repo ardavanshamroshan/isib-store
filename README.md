@@ -1,602 +1,482 @@
 # iSib
 
-Online platform for selling Apple IDs and application subscriptions.
+Digital storefront for Apple IDs and application subscriptions.
 
-This repository is a **Senior PHP/Laravel Backend** technical assignment. Focus is production-quality backend design — concurrency, payment webhooks, queues, authorization, testing, and scalability — not CRUD scaffolding.
+**English** · [فارسی](README.fa.md)
 
-## Technology stack
+Laravel modular monolith: inventory-safe checkout, HMAC payment webhooks, async delivery with retries, policy-based authorization, Redis cache/queue, Sanctum API, Livewire admin panel.
 
 | Layer | Choice |
 | --- | --- |
-| Language | PHP 8.3+ (local: 8.4) |
+| Runtime | PHP 8.3+ (local: 8.4) |
 | Framework | Laravel 13 |
-| Auth UI / scaffolding | Laravel Fortify + Livewire + Flux |
-| Database | MySQL (PostgreSQL compatible via Eloquent/migrations) |
-| Queue | Redis |
-| Cache | Redis |
-| Architecture | Modular monolith (`nwidart/laravel-modules`) |
-| Tests | PestPHP |
-| Code style | Laravel Pint |
+| Auth | Fortify (web session) + Sanctum (API bearer) |
+| UI | Livewire 4 + Flux |
+| Database | MySQL 8+ (PostgreSQL via Eloquent/migrations) |
+| Queue / cache | Redis |
+| Modules | `nwidart/laravel-modules` |
+| Tests / style | PestPHP / Pint |
 
-> **Note:** The assignment brief mentioned Laravel 12. This project uses **Laravel 13** (current starter-kit baseline) with PHP `^8.3`. Behavior and APIs used remain standard Laravel; no downgrade.
+## Contents
 
-## Requirements
+- [Installation](#installation)
+- [Environment setup](#environment-setup)
+- [Architecture](#architecture)
+  - [System diagram](#system-diagram)
+  - [Module responsibilities](#module-responsibilities)
+  - [Request flows](#request-flows)
+- [Module structure](#module-structure)
+- [Database](#database)
+- [Checkout flow](#checkout-flow)
+- [Concurrency strategy](#concurrency-strategy)
+- [Idempotency design](#idempotency-design)
+- [Payment webhook security](#payment-webhook-security)
+- [Queue architecture](#queue-architecture)
+- [Security](#security)
+  - [HMAC validation](#hmac-validation)
+  - [Authorization](#authorization)
+  - [Sensitive data protection](#sensitive-data-protection)
+- [Scaling (100k orders/day)](#scaling-100k-ordersday)
+  - [Bottlenecks](#bottlenecks)
+  - [Database](#database-1)
+  - [Queue workers](#queue-workers)
+  - [Caching](#caching)
+  - [App tier](#app-tier)
+- [Decisions](#decisions)
+- [Testing](#testing)
+- [API surface (quick ref)](#api-surface-quick-ref)
 
-- PHP 8.3+ with extensions: `pdo_mysql` (or `pdo_pgsql`), `redis` (phpredis), `mbstring`, `openssl`, etc.
-- Composer 2
-- MySQL 8+ **or** PostgreSQL 14+
-- Redis 6+
-- Node.js 20+ (frontend assets / Livewire Flux)
+---
 
 ## Installation
 
 ```bash
-# 1. Dependencies
 composer install
 cp .env.example .env
 php artisan key:generate
 
-# 2. Edit .env — set DB_* and confirm:
-#    QUEUE_CONNECTION=redis
-#    CACHE_STORE=redis
-#    REDIS_HOST=127.0.0.1
-#    AUTH_MODEL=Modules\User\Models\User
-#    PAYMENT_WEBHOOK_SECRET=<long-random-secret>
+# Edit .env (see Environment setup)
 
-# 3. Start Redis (example via Homebrew)
-brew services start redis
-redis-cli ping   # expect: PONG
+brew services start redis   # or equivalent
+redis-cli ping              # PONG
 
-# 4. Database
 php artisan migrate
+npm install && npm run build
 
-# 5. Frontend (starter UI)
-npm install
-npm run build
-
-# 6. App
-php artisan serve
-# or Laravel Herd: https://isib.test
-```
-
-Shortcut (after `.env` is configured):
-
-```bash
-composer run setup
-```
-
-## Verify foundation
-
-```bash
-php artisan about
-# Expect: Laravel 13.x, PHP 8.3+, Cache=redis, Queue=redis, Database=mysql|pgsql
-
-php artisan test
-# Expect: green
-
-vendor/bin/pint --test
-```
-
-## Project purpose (scope)
-
-Later stages add modular structure, inventory-safe checkout, idempotency, HMAC payment webhooks, queued delivery with retries, policies, rate limits, structured logging, caching, API docs, and a minimal admin panel.
-
-**This foundation step intentionally contains no domain business logic.**
-
-## Modular architecture
-
-Lightweight modular monolith under `Modules/`:
-
-| Module | Responsibility |
-| --- | --- |
-| User | Identity / customer concerns |
-| Product | Catalog + inventory ownership |
-| Order | Checkout + order lifecycle |
-| Payment | Gateway + webhook handling |
-| Delivery | Async account delivery |
-
-Package defaults are used (`config/modules.php` unmodified), so each module follows the standard layout:
-
-```
-Modules/Order/
-├── app/
-│   ├── Http/Controllers/
-│   ├── Models/
-│   ├── Services/
-│   ├── Actions/
-│   ├── Jobs/
-│   ├── Policies/
-│   └── Providers/
-├── config/
-├── database/{migrations,factories,seeders}
-├── resources/
-├── routes/
-└── tests/{Feature,Unit}
-```
-
-No repository layer, CQRS, or event sourcing — boundaries first, complexity later.
-
-### Database schema (domain)
-
-| Table | Module | Notes |
-| --- | --- | --- |
-| `users` | User | Auth identity (`Modules\User\Models\User`) |
-| `products` | Product | `name`, `price`, `stock` |
-| `orders` | Order | Separate `status` / `payment_status` / `delivery_status`; unique `idempotency_key` |
-| `payments` | Payment | Gateway lifecycle; unique `transaction_id` |
-| `delivery_attempts` | Delivery | Retry history; unique `(order_id, attempt_number)` |
-
-#### Column decisions
-
-**`products.price` — `decimal(12,2)`**  
-Readable for the assignment. Stock safety comes from DB locking at checkout later, not from money-type tricks.
-
-**`orders.amount` — snapshot**  
-Stores price at checkout. Order totals must not change if `products.price` changes later.
-
-**`orders.status` / `payment_status` / `delivery_status`**  
-Three lifecycles on purpose. Gateway can succeed while delivery fails; one column cannot model that cleanly.
-
-**`orders.idempotency_key` — nullable unique**  
-Client sends the key. Unique constraint is the last line of defense against duplicate checkouts (not app checks alone).
-
-**`payments.transaction_id` — nullable unique**  
-Same gateway id must not create two payment rows when webhooks retry.
-
-**`payments.gateway_response` — JSON denormalization**  
-Keeps a copy of the gateway payload on the payment row for audit/debug. Avoids extra “payload” tables; never return this raw to clients.
-
-**`delivery_attempts` — unique `(order_id, attempt_number)`**  
-One row per try. Retry history stays queryable without overwriting the previous attempt.
-
-#### Indexing (gist)
-
-| Index | Why |
-| --- | --- |
-| `products.stock`, `products.name` | Low-stock / catalog filters |
-| FK indexes (`user_id`, `product_id`, `order_id`) | Joins + ownership lookups |
-| `orders.status`, `payment_status`, `delivery_status` | Admin/ops filters by lifecycle |
-| `(orders.user_id, created_at)` | “My orders” newest-first |
-| `(orders.status, created_at)` | Ops queues (pending list) |
-| unique `idempotency_key` | Duplicate checkout guard |
-| unique `transaction_id` | Idempotent webhook ingest |
-| `(payments.order_id, status)` | Payment history for one order |
-| unique `(order_id, attempt_number)` | Safe retry sequencing |
-| `delivery_attempts.status` | Failed-delivery dashboards |
-
-```bash
-php artisan migrate:fresh
-php artisan migrate:status
-php artisan test --compact --filter=DatabaseSchema
-```
-
-#### Domain models
-
-| Model | Module | Relations |
-| --- | --- | --- |
-| `Product` | Product | `hasMany` Order |
-| `User` | User | `hasMany` Order (auth model via `AUTH_MODEL`) |
-| `Order` | Order | `belongsTo` User/Product; `hasMany` Payment, DeliveryAttempt |
-| `Payment` | Payment | `belongsTo` Order |
-| `DeliveryAttempt` | Delivery | `belongsTo` Order |
-
-Enums: `OrderStatus`, `OrderPaymentStatus`, `OrderDeliveryStatus`, `PaymentStatus`, `DeliveryAttemptStatus`.
-
-**Auth model binding:** `config/auth.php` reads the Eloquent user class from `.env` (`AUTH_MODEL`). After moving User into the module, set:
-
-```env
-AUTH_MODEL=Modules\User\Models\User
-```
-
-Do not leave the old `App\Models\User` value — that class no longer exists.
-
-Business rules stay out of models — live in Services (orchestration) and Actions (single operations).
-
-```bash
-php artisan test --compact --filter=DomainModels
-```
-
-#### Checkout flow
-
-`CheckoutService` orchestrates; `CreateOrderAction` creates the order row.
-
-1. Lock product row (`lockForUpdate`)  
-2. Ensure stock ≥ 1 (after lock)  
-3. `$this->createOrder->handle(...)` → pending order  
-4. Decrement stock  
-
-- Action is constructor-injected (not static / not `new`).
-- Call via `handle()` for readability (not `__invoke`).
-- Whole flow inside a DB transaction with pessimistic locking.
-- Inventory consistency > throughput for last-item races.
-- No controller logic.
-- Idempotency enforced via `Idempotency-Key` + unique DB index.
-
-```bash
-php artisan test --compact --filter=CheckoutService
-
-php artisan tinker
->>> $user = Modules\User\Models\User::factory()->create();
->>> $product = Modules\Product\Models\Product::factory()->withStock(1)->create();
->>> app(Modules\Order\Services\CheckoutService::class)->checkout($user, $product->id);
->>> $product->fresh()->stock; // 0 — second checkout must throw InsufficientStockException
-```
-
-**Manual concurrency (two terminals, same product, stock = 1):** both call `checkout` at once → one order, stock = 0, never `-1`.
-
-#### Idempotency
-
-Retries must not create a second order. Clients send:
-
-```http
-POST /api/v1/orders/checkout
-Idempotency-Key: checkout-request-123
-Content-Type: application/json
-
-{"product_id": 1}
-```
-
-(Authenticated user required.)
-
-| Call | Result |
-| --- | --- |
-| First | `201` + new order; stock decremented once |
-| Same key + same payload | `200` + original order; no second row; stock unchanged |
-| Same key + different `product_id` | `409` conflict |
-
-Guards (why lookup runs twice):
-
-| Step | Where | Why |
-| --- | --- | --- |
-| 1 | **Outside** the transaction | Fast replay: order already exists → return it without opening a TX or locking stock |
-| 2 | **Inside** the transaction | Race safety: another request may have inserted the same key between step 1 and create; re-check before `lockForUpdate` / decrement so we never touch inventory on a duplicate |
-| 3 | **Unique index** on `orders.idempotency_key` | Final integrity if two inserts still race |
-| 4 | Catch `UniqueConstraintViolationException` | Loser of the unique race returns the winner’s order |
-
-Outer-only would be unsafe under concurrency. Inner-only would be correct but waste a transaction on every retry.
-
-HTTP responses use `OrderResource` (lists later: `OrderResource::collection(...)`).
-
-Ownership of an existing idempotent order is authorized via `OrderPolicy::view` (`#[UsePolicy]` on `Order` + `Gate::authorize`). Same key + different `product_id` stays an idempotency `409`, not a policy denial.
-
-#### Authorization (`OrderPolicy`)
-
-Rules live in `Modules\Order\Policies\OrderPolicy` — **not** `if ($order->user_id !== auth()->id())` in controllers.
-
-| Ability | Customer | Admin (`users.is_admin`) |
-| --- | --- | --- |
-| `view` | Own orders only | Any order |
-| `cancel` | Denied | Any order |
-| `refund` | Denied | Any order |
-
-Registration: `#[UsePolicy(OrderPolicy::class)]` on `Order`. Admin short-circuit via `before()`. Routes use `can:view,order` (etc.) middleware; controllers call `$this->authorize(...)`.
-
-```http
-GET  /api/v1/orders/{order}
-POST /api/v1/orders/{order}/cancel
-POST /api/v1/orders/{order}/refund
-```
-
-| Concept | Meaning |
-| --- | --- |
-| Authentication | Who are you? (`auth:sanctum` bearer token) |
-| Authorization | What may you do? (Policy / `can` / Gate) |
-| Why Policy | One place for rules; reusable from HTTP, services, Blade; testable without copying `user_id` checks |
-| Scaling roles | Extend `before()` / `isAdmin()` → roles/permissions later; abilities stay stable |
-
-```bash
-php artisan test --compact --filter=OrderAuthorization
-```
-
-Controller-only “if exists return” is not enough — two parallel requests can both pass the check before either inserts.
-
-```bash
-php artisan test --compact --filter=CheckoutIdempotency
-```
-
-#### Concurrency: pessimistic vs optimistic locking
-
-Without locking, two checkouts can both read `stock = 1`, both create orders, and drive stock to `-1` (oversell).
-
-| | **Pessimistic** (this project) | **Optimistic** |
-| --- | --- | --- |
-| Idea | Assume collision; lock row before change | Assume rare collision; detect conflict on write |
-| Mechanism | `SELECT … FOR UPDATE` / `lockForUpdate()` | `version` column; update only if version matches |
-| On conflict | Second request waits, then sees updated stock | Update affects 0 rows → retry or fail |
-| Strength | Strong consistency for money/inventory | Higher throughput when collisions are rare |
-| Cost | Contended rows queue (slower under hot SKUs) | Needs retry logic; still can lose last-item races if mishandled |
-
-**This project uses pessimistic locking** in `CheckoutService`:
-
-```php
-Product::query()->whereKey($id)->lockForUpdate()->firstOrFail();
-// then check stock → create order → decrement (same transaction)
-```
-
-**Why this choice**
-
-- Domain is limited digital stock (last Apple ID / subscription unit).
-- Oversell is a hard business failure, not a soft UX glitch.
-- Interview-grade correctness: serialize on the product row, check stock *after* the lock, commit or roll back together with the order.
-- Optimistic (`version`) is better for high-read / low-write catalogs; here the hot path is “last unit” checkout, so waiting on a lock is acceptable and simpler than retry loops.
-
-Trade-off accepted: under many concurrent buyers of the *same* product, requests queue. Correct inventory beats max throughput.
-
-```bash
-php artisan test --compact --filter=Oversell
-```
-
-`OversellPreventionTest` proves stock = 1 → only one order, stock never negative. Default phpunit uses sqlite `:memory:` (weak `FOR UPDATE`); the suite uses a reliable multi-buyer contention simulation through `CheckoutService`.
-
-#### Payment webhook (HMAC)
-
-Gateway confirms payment via `POST /api/v1/webhooks/payment`. **Never trust the body until the signature is verified.**
-
-```http
-POST /api/v1/webhooks/payment
-Content-Type: application/json
-X-Signature: <hmac_sha256_hex>
-
-{"order_id":1,"transaction_id":"txn_123","status":"succeeded"}
-```
-
-Sign with shared secret from env (`PAYMENT_WEBHOOK_SECRET` → `config('services.payment_webhook.secret')`):
-
-```bash
-# example signature (macOS / Linux)
-BODY='{"order_id":1,"transaction_id":"txn_123","status":"succeeded"}'
-SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$PAYMENT_WEBHOOK_SECRET" | awk '{print $2}')
-curl -s -X POST "$APP_URL/api/v1/webhooks/payment" \
-  -H "Content-Type: application/json" \
-  -H "X-Signature: $SIG" \
-  -d "$BODY"
-```
-
-**Postman:** Body = raw JSON (same bytes used for HMAC). Header `X-Signature` = `hash_hmac('sha256', rawBody, secret)`. Wrong/missing signature → `401` (middleware). Valid → Form Request validates fields → payment updated → `DeliverOrderJob` queued. Response via `PaymentResource`. Secrets/signatures are not logged.
-
-| Concept | Notes |
-| --- | --- |
-| HMAC | Shared secret + payload → digest; only someone with the secret can forge a valid `X-Signature` |
-| Why sensitive | Public URL; without verify, attacker marks orders paid / triggers delivery |
-| Attacks blocked | Forged success webhooks, replay of unsigned bodies, casual tampering |
-
-```bash
-php artisan test --compact --filter=PaymentWebhook
-```
-
-#### Async account delivery (Redis queue)
-
-After a successful payment webhook, `DeliverOrderJob` is **dispatched** (not run inline). The webhook returns immediately; a worker delivers the digital account in the background.
-
-| Concern | Choice |
-| --- | --- |
-| Driver | Redis (`QUEUE_CONNECTION=redis`) |
-| Job | `Modules\Delivery\Jobs\DeliverOrderJob` |
-| Provider | `SimulatedAccountDeliveryService` — ~200ms latency, ~30% random failure |
-| Tries | 3 |
-| Backoff | `[1, 5, 15]` seconds (exponential) |
-| Exhausted | `failed()` → `orders.delivery_status = failed` + row in `failed_jobs` |
-| Caps | `$tries = 3`, `$maxExceptions = 3`, `$timeout = 60` (&lt; Redis `retry_after` 90) |
-| Horizon | **Not installed** — use `queue:work` / `queue:failed` for local ops |
-
-**Retry strategy:** provider throws → attempt row (`failed`) → job released with backoff → up to 3 attempts → `failed()` sets order `delivery_status=failed` and Laravel stores the payload in `failed_jobs`. No infinite loop: hard `$tries` / `$maxExceptions`.
-
-**Failed job visibility (no Horizon):**
-
-```bash
-php artisan queue:failed          # list failed_jobs
-php artisan queue:failed --id=…   # inspect one
-php artisan queue:retry all       # re-queue
-php artisan queue:flush           # discard (careful)
-```
-
-**Sync vs async:** Sync would call the provider inside the webhook HTTP request. Async puts work on Redis and lets a worker process it later — HTTP stays fast and failures retry without blocking the gateway.
-
-**Why a background job:** Delivery has latency and flakiness. Coupling it to the webhook risks gateway timeouts, duplicate callbacks, and lost ACKs. Queue isolates that risk.
-
-**Horizon (ops note, not used here):** Horizon would add a Redis-queue dashboard (throughput, wait time, failed jobs, balancing). We skip it for this assignment; `php artisan queue:work redis` + `queue:failed` cover the same path locally.
-
-```bash
-# process jobs (Redis must be up)
-php artisan queue:work redis --tries=3 --backoff=1,5,15
-
-# inspect / retry failures
-php artisan queue:failed
-php artisan queue:retry all
-```
-
-**Failure simulation**
-
-1. Start a worker: `php artisan queue:work redis`
-2. Fire a signed success webhook for a paid order
-3. Watch worker: ~30% of attempts throw; Laravel retries with backoff
-4. After 3 exhausted failures → order `delivery_status=failed`, rows in `delivery_attempts`, row in `failed_jobs`
-5. Or force fail in tests by mocking `SimulatedAccountDeliveryService`
-
-```bash
-php artisan test --compact --filter=DeliverOrderJob
-```
-
-**Checklist**
-
-- [x] Webhook HTTP does not wait on delivery (`Bus::fake` / response returns while job queued)
-- [x] Success path → `delivered` + succeeded `delivery_attempts` row
-- [x] Throw path → attempt recorded, exception rethrown for retry
-- [x] `failed()` after exhaustion → `delivery_status=failed`
-- [x] Already-delivered orders are no-ops
-- [x] Forced 3 failures → `failed_jobs` + empty `jobs` table (no infinite retry)
-- [x] Transient fail then success → delivered without looping forever
-
-#### Rate limiting (checkout + webhook)
-
-Laravel `RateLimiter` + `throttle:{name}` only — no extra packages. Named limiters in `AppServiceProvider`.
-
-| Endpoint | Limiter | Key | Default | Why |
-| --- | --- | --- | --- | --- |
-| `POST /api/v1/orders/checkout` | `checkout` | auth user id (else IP) | **10 / min** | Stops order spam / inventory lock abuse; buyer-scoped so one user cannot exhaust another’s budget |
-| `POST /api/v1/webhooks/payment` | `payment-webhook` | IP | **60 / min** | Public URL — caps HMAC brute-force / flood; higher than checkout so a real gateway can retry bursts |
-
-**Why limits differ:** Checkout is authenticated and expensive (DB locks, stock). Webhook is unauthenticated and must still accept legitimate gateway retries, but forged signatures must burn an IP budget — throttle runs **before** HMAC verify.
-
-Exceeded limit → **`429 Too Many Requests`**.
-
-```bash
-# checkout (after auth cookie/token)
-for i in $(seq 1 12); do
-  curl -s -o /dev/null -w "%{http_code}\n" -X POST "$APP_URL/api/v1/orders/checkout" \
-    -H "Content-Type: application/json" -H "Idempotency-Key: rl-$i" \
-    -H "Cookie: …" -d '{"product_id":1}'
-done
-# expect … 201/200 then 429
-
-# webhook flood (invalid sig still counts)
-for i in $(seq 1 65); do
-  curl -s -o /dev/null -w "%{http_code}\n" -X POST "$APP_URL/api/v1/webhooks/payment" \
-    -H "Content-Type: application/json" -H "X-Signature: guess-$i" \
-    -d '{"order_id":1,"transaction_id":"x","status":"succeeded"}'
-done
-# expect 401s then 429
-```
-
-| Concept | Notes |
-| --- | --- |
-| AuthN vs rate limit | AuthN = who you are; rate limit = how often you may call — even valid users/IPs get 429 |
-| Production value | Blunts credential stuffing on webhooks, checkout bots, accidental retry storms |
-| Monitor after deploy | 429 rate by route, false positives from NAT/gateway IPs, checkout success vs throttle ratio |
-
-```bash
-php artisan test --compact --filter=ApiRateLimiting
-```
-
-#### Structured business logging
-
-`App\Support\BusinessEventLogger` writes named events to a dedicated `business` channel (`storage/logs/business.log`) with safe context only. The channel uses Monolog’s `JsonFormatter`, so every record is one JSON object per line — greppable locally and ingestible by ELK/Datadog without a parser.
-
-| Event | When |
-| --- | --- |
-| `order.created` | New order insert (`CreateOrderAction`) |
-| `order.cancelled` | Cancel succeeds (`CancelOrderAction`) |
-| `payment.received` | First successful payment webhook |
-| `payment.failed` | Failed payment webhook |
-| `delivery.started` | Delivery job attempt begins |
-| `delivery.completed` | Account delivery succeeds |
-| `delivery.failed` | Retries exhausted (`failed()`) |
-
-**Never logged:** passwords, Apple ID credentials, payment secrets, HMAC signatures.
-
-Example context shape: `{ event, order_id, user_id, status, … }`.
-
-| Concept | Notes |
-| --- | --- |
-| Debug logs | Stack traces, “entered method X” — for engineers fixing bugs |
-| Business logs | Domain timeline — for ops/support (“was payment received?”) |
-| Production use | Reconstruct order lifecycle without DB archaeology |
-| Later | Ship same JSON lines to ELK / Datadog / CloudWatch — no code change beyond log channel |
-
-Admins read the channel at `/dashboard/logs` (sidebar → Developers → Business logs): monospace, LTR, whitespace-preserving JSON with syntax colors, plus download and clear actions. Reading and clearing are guarded by the `view-business-logs` gate.
-
-```bash
-php artisan test --compact --filter='BusinessEventLogging|BusinessLogPanel'
-tail -f storage/logs/business.log | grep 'order.created\|payment.received\|delivery.'
-```
-
-#### Redis product catalog cache
-
-`ProductCatalogService` caches the public catalog under `products:list` (Laravel Cache → Redis in production; array driver in tests).
-
-| Cached | Not cached (intentionally) |
-| --- | --- |
-| `GET /api/v1/products` rows (`id`, `name`, `price`, display `stock`) | Inventory **availability** for checkout (live `lockForUpdate` in `CheckoutService`) |
-| | Checkout / idempotency decisions |
-| | Payment status / webhook outcomes |
-
-**Invalidation:** `ProductObserver` forgets the key on `saved` / `deleted`. Checkout stock drops use `Product::decrementStock()` because Eloquent `decrement()` skips model events — that method forgets the list explicitly.
-
-**Why:** catalog browsing is read-heavy and tolerates brief display lag. Selling decisions must never trust a cache — stale stock ⇒ oversell.
-
-```bash
-php artisan test --compact --filter=ProductCatalogCache
-redis-cli GET '*products:list*'   # key shape depends on CACHE_PREFIX
+# Local: Herd → https://isib.test  |  or php artisan serve
+composer run setup          # shortcut once .env is ready
 ```
 
 Verify:
 
 ```bash
-php artisan module:list
-php artisan test --compact --filter=ModularArchitecture
-```
-
-## Quality tools
-
-- **PestPHP** — feature/unit tests (`php artisan test`)
-- **Laravel Pint** — PHP style (`vendor/bin/pint`)
-- **Larastan** — static analysis (`composer run types:check`)
-
-#### Critical domain Pest suite (Prompt 16)
-
-Behavior tests (not private-method unit tests). Factories build state; HTTP/queue paths assert outcomes.
-
-| Area | Required behavior | Primary tests |
-| --- | --- | --- |
-| Checkout | Success + insufficient stock | `CriticalDomainFlowsTest`, `CheckoutServiceTest` |
-| Concurrency | No oversell on last unit | `CriticalDomainFlowsTest`, `OversellPreventionTest` |
-| Idempotency | Same key → same order | `CriticalDomainFlowsTest`, `CheckoutIdempotencyTest` |
-| Payment webhook | Bad HMAC → 401; good → pay + job | `CriticalDomainFlowsTest`, `PaymentWebhookTest` |
-| Authorization | Stranger 403; admin OK | `CriticalDomainFlowsTest`, `OrderAuthorizationTest` |
-| Delivery | Success; retries; terminal failed | `CriticalDomainFlowsTest`, `DeliverOrderJobTest` |
-
-```bash
-php artisan test --compact tests/Feature/CriticalDomainFlowsTest.php
+php artisan about           # Cache=redis, Queue=redis
 php artisan test --compact
+vendor/bin/pint --test
 ```
 
-#### API authentication (Laravel Sanctum)
+---
 
-The JSON API (`/api/v1/*`) authenticates with **Sanctum bearer tokens**. The web app + admin panel keep their own session login (Fortify at `/login`) — the two flows are separate.
+## Environment setup
 
-| Endpoint | Auth | Purpose |
-| --- | --- | --- |
-| `POST /api/v1/auth/token` | public (`throttle:6,1`) | Exchange `email` + `password` for a token; device name comes from `User-Agent` |
-| `GET /api/v1/auth/user` | `auth:sanctum` | Current token owner |
-| `POST /api/v1/auth/logout` | `auth:sanctum` | Revoke the current token |
+Required:
 
-Protected endpoints (orders) use `auth:sanctum`; the catalog, token issuance, and payment webhook stay public. Sanctum's guard also accepts a first-party session cookie (`sanctum.guard = ['web']`), so the browser SPA and mobile/API clients share one guard.
+```env
+APP_URL=https://isib.test
 
-```bash
-# 1. Get a token
-curl -s -X POST "$APP_URL/api/v1/auth/token" \
-  -H "Accept: application/json" \
-  -H "User-Agent: iSib CLI/1.0" \
-  -d "email=user@example.com&password=secret"
+DB_CONNECTION=mysql
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_DATABASE=isib
+DB_USERNAME=root
+DB_PASSWORD=
 
-# 2. Call a protected endpoint
-curl -s "$APP_URL/api/v1/orders" \
-  -H "Accept: application/json" \
-  -H "Authorization: Bearer <token>"
+QUEUE_CONNECTION=redis
+CACHE_STORE=redis
+REDIS_CLIENT=phpredis
+REDIS_HOST=127.0.0.1
+REDIS_PORT=6379
+
+AUTH_MODEL=Modules\User\Models\User
+PAYMENT_WEBHOOK_SECRET=<long-random-secret>
 ```
 
-Missing/invalid token → `401`. Token brute-force is throttled at the issuance endpoint; wrong credentials return `422` with a constant message (never leaks whether the email exists).
-
-```bash
-php artisan test --compact --filter=ApiTokenAuth
-```
-
-#### API documentation (Scramble / OpenAPI)
-
-[dedoc/scramble](https://scramble.dedoc.co) generates OpenAPI 3.1 from routes, Form Requests, API Resources, and a few attributes (`HeaderParameter`, `Response`) where inference cannot see custom headers.
-
-| Surface | URL |
+| Variable | Role |
 | --- | --- |
-| Docs UI | https://isib.test/docs/api |
-| OpenAPI JSON | https://isib.test/docs/api.json |
+| `AUTH_MODEL` | Eloquent user class (module-owned; do not leave `App\Models\User`) |
+| `PAYMENT_WEBHOOK_SECRET` | Shared HMAC secret for `X-Signature` |
+| `QUEUE_CONNECTION` / `CACHE_STORE` | Must be `redis` in non-test environments |
 
-Documented: catalog, checkout, orders list/show/cancel/refund, and the payment webhook — the `/api/v1/*` surface only. Web UI routes (Fortify `/login`, Livewire `/dashboard/*` and `/settings/*`) are browser routes and intentionally stay out of the OpenAPI document.
+Optional: `DB_CONNECTION=pgsql` + port/credentials for PostgreSQL.
 
-Versioning: every API route is served under `/api/v1`, applied once via `apiPrefix` in `bootstrap/app.php`; module route files stay version-agnostic and are registered centrally from `routes/api.php`.
-
-Access: open in `local`; elsewhere `viewApiDocs` allows admins (and the `testing` env for Pest).
+Workers (separate process):
 
 ```bash
-php artisan test --compact --filter=ApiDocumentation
-open https://isib.test/docs/api
+php artisan queue:work redis --tries=3 --backoff=1,5,15
 ```
+
+---
+
+## Architecture
+
+### System diagram
+
+```text
+┌──────────────┐     bearer / session      ┌─────────────────────────────┐
+│ Mobile / API │ ─────────────────────────►│  /api/v1  (bootstrap prefix) │
+│ Browser admin│ ── session (Fortify) ────►│  Livewire /dashboard/*       │
+└──────────────┘                           └──────────────┬──────────────┘
+                                                          │
+        ┌─────────────────────────────────────────────────┼───────────────────┐
+        │ Modular monolith (one deployable)               │                   │
+        │  User │ Product │ Order │ Payment │ Delivery    ▼                   │
+        │                     CheckoutService ──► CreateOrderAction           │
+        │                     PaymentWebhookService ──► DeliverOrderJob       │
+        │                     OrderPolicy / ProductPolicy                     │
+        └──────────────┬──────────────────┬──────────────────┬────────────────┘
+                       ▼                  ▼                  ▼
+                   MySQL/PG            Redis              Redis
+                   (domain)         (cache)            (queue)
+```
+
+### Module responsibilities
+
+| Module | Owns | Does not own |
+| --- | --- | --- |
+| **User** | Identity, Sanctum tokens, `is_admin` | Checkout / payments |
+| **Product** | Catalog, stock, `products:list` cache | Order lifecycle |
+| **Order** | Checkout, idempotency, order status, cancel/refund | Gateway crypto, delivery provider |
+| **Payment** | Webhook ingest, payment rows, HMAC middleware | Stock mutation |
+| **Delivery** | `DeliverOrderJob`, attempts, simulated provider | Payment confirmation |
+
+HTTP API routes live under each module’s `routes/api.php` and are loaded once from root `routes/api.php` so `apiPrefix: api/v1` in `bootstrap/app.php` applies uniformly. Web/admin routes stay in `routes/web.php`.
+
+Business rules live in **Services** (orchestration) and **Actions** (single operations). Livewire pages and controllers stay thin.
+
+### Request flows
+
+**Checkout**
+
+```text
+POST /api/v1/orders/checkout  (+ Idempotency-Key, auth:sanctum)
+  → throttle:checkout
+  → CheckoutController → CheckoutService
+      → outer idempotency lookup
+      → TX: inner lookup → lockForUpdate(product) → stock check
+        → CreateOrderAction → decrementStock
+  → OrderResource (201 | 200 | 409 | 422)
+```
+
+**Payment webhook**
+
+```text
+POST /api/v1/webhooks/payment  (+ X-Signature)
+  → throttle:payment-webhook
+  → VerifyPaymentWebhookSignature (HMAC over raw body)
+  → PaymentWebhookService
+      → upsert Payment by transaction_id
+      → on first success: mark order paid, DeliverOrderJob::dispatch()->afterCommit()
+  → PaymentResource (HTTP returns; delivery is async)
+```
+
+**Delivery**
+
+```text
+queue worker → DeliverOrderJob (tries=3, backoff 1/5/15s)
+  → SimulatedAccountDeliveryService
+  → success → delivery_status=delivered + attempt row
+  → throw → attempt failed → retry
+  → exhausted → failed() → delivery_status=failed + failed_jobs
+```
+
+---
+
+## Module structure
+
+```text
+Modules/<Name>/
+├── app/{Http,Models,Services,Actions,Jobs,Policies,Providers,Observers,…}
+├── database/{migrations,factories,seeders}
+├── routes/{api.php,web.php}
+├── resources/
+├── config/
+└── tests/
+```
+
+No repository layer, CQRS, or event sourcing. Boundaries first; extra patterns only when a real need appears.
+
+---
+
+## Database
+
+| Table | Module | Notes |
+| --- | --- | --- |
+| `users` | User | Auth identity; `is_admin` |
+| `products` | Product | `name`, `price decimal(12,2)`, `stock` |
+| `orders` | Order | Separate `status` / `payment_status` / `delivery_status`; unique `idempotency_key`; amount snapshot |
+| `payments` | Payment | Unique `transaction_id`; JSON `gateway_response` (non-secret fields only) |
+| `delivery_attempts` | Delivery | Unique `(order_id, attempt_number)` |
+| `personal_access_tokens` | Sanctum | API bearer tokens |
+| `failed_jobs` | Framework | Exhausted queue payloads |
+
+**Why three order status columns:** payment can succeed while delivery fails. One enum cannot model that cleanly.
+
+**Indexes (gist):** FK + status columns for ops filters; `(user_id, created_at)` for “my orders”; unique keys for idempotency and webhook dedupe.
+
+```bash
+php artisan migrate:status
+php artisan test --compact --filter=DatabaseSchema
+```
+
+---
+
+## Checkout flow
+
+`CheckoutService` orchestrates; `CreateOrderAction` inserts the order.
+
+1. Optional outer idempotent hit → return existing order (no TX).
+2. Open transaction.
+3. Inner idempotent re-check.
+4. `Product::…->lockForUpdate()`.
+5. Ensure `stock ≥ 1`.
+6. Create pending order (amount = product price snapshot).
+7. `decrementStock()` (also clears catalog cache).
+
+Controllers and Livewire do not contain this logic.
+
+```bash
+php artisan test --compact --filter=CheckoutService
+```
+
+---
+
+## Concurrency strategy
+
+Without locking, two buyers can both read `stock = 1` and oversell.
+
+| | Pessimistic (used) | Optimistic |
+| --- | --- | --- |
+| Mechanism | `lockForUpdate()` in the checkout TX | Version column; conditional UPDATE |
+| On conflict | Second waiter sees updated stock | Zero-row update → retry |
+| Fit | Last-unit digital inventory | High-read / rare-write catalogs |
+
+Chosen because oversell is a hard failure. Contended hot SKUs serialize; correctness > peak throughput on that row.
+
+```bash
+php artisan test --compact --filter=Oversell
+```
+
+---
+
+## Idempotency design
+
+Clients send `Idempotency-Key` on checkout.
+
+| Call | Result |
+| --- | --- |
+| First | `201`, stock −1 |
+| Same key + same body | `200`, same order, stock unchanged |
+| Same key + different `product_id` | `409` |
+| Same key, other user | Policy `403` |
+
+Defense in depth:
+
+1. Lookup outside TX — cheap replay.
+2. Lookup inside TX — closes the race window before lock/decrement.
+3. Unique index on `orders.idempotency_key`.
+4. Catch `UniqueConstraintViolationException` → return winner’s order.
+
+App-level “if exists return” alone is not enough under concurrency.
+
+```bash
+php artisan test --compact --filter=CheckoutIdempotency
+```
+
+---
+
+## Payment webhook security
+
+Public endpoint. Body is untrusted until HMAC verifies.
+
+```http
+POST /api/v1/webhooks/payment
+X-Signature: <hmac_sha256_hex_of_raw_body>
+Content-Type: application/json
+
+{"order_id":1,"transaction_id":"txn_123","status":"succeeded"}
+```
+
+- Secret: `PAYMENT_WEBHOOK_SECRET` → `config('services.payment_webhook.secret')`.
+- Middleware verifies **raw body** bytes (not re-encoded JSON).
+- Missing/invalid signature → `401` before Form Request / service.
+- Unique `transaction_id` makes gateway retries idempotent.
+- Signatures and secrets are never logged.
+
+```bash
+BODY='{"order_id":1,"transaction_id":"txn_123","status":"succeeded"}'
+SIG=$(printf '%s' "$BODY" | openssl dgst -sha256 -hmac "$PAYMENT_WEBHOOK_SECRET" | awk '{print $2}')
+curl -s -X POST "$APP_URL/api/v1/webhooks/payment" \
+  -H "Content-Type: application/json" -H "X-Signature: $SIG" -d "$BODY"
+```
+
+```bash
+php artisan test --compact --filter=PaymentWebhook
+```
+
+---
+
+## Queue architecture
+
+Delivery is async so the webhook ACKs the gateway quickly.
+
+| Concern | Choice |
+| --- | --- |
+| Driver | Redis |
+| Job | `Modules\Delivery\Jobs\DeliverOrderJob` |
+| Dispatch | `afterCommit()` after first successful payment |
+| Tries / backoff | 3 / `[1, 5, 15]` seconds |
+| Caps | `$maxExceptions = 3`, `$timeout = 60` (&lt; Redis `retry_after` 90) |
+| Exhausted | `failed()` → `orders.delivery_status = failed` + `failed_jobs` |
+| Horizon | Not used — `queue:work` + `queue:failed` |
+
+```bash
+php artisan queue:work redis --tries=3 --backoff=1,5,15
+php artisan queue:failed
+php artisan queue:retry all
+php artisan test --compact --filter=DeliverOrderJob
+```
+
+---
+
+## Security
+
+### HMAC validation
+
+Shared-secret SHA-256 over the exact request body. Blocks forged “paid” webhooks and casual tampering. Rate limit (`payment-webhook`, 60/min per IP) runs **before** verify to blunt brute-force and flood.
+
+### Authorization
+
+| Surface | Mechanism |
+| --- | --- |
+| API orders | `auth:sanctum` + `OrderPolicy` (`view` / `cancel` / `refund`) |
+| Admin panel | `auth` + `verified` + `admin` middleware (`is_admin`) |
+| Product inventory edits | `ProductPolicy::update` |
+
+Policies centralize rules — no `if ($order->user_id !== auth()->id())` in controllers. Admin short-circuit via `OrderPolicy::before()`.
+
+AuthN ≠ AuthZ: Sanctum answers *who*; policies answer *may*.
+
+### Sensitive data protection
+
+| Never log / return | Safe to keep |
+| --- | --- |
+| Passwords, 2FA secrets | `order_id`, `user_id`, status enums |
+| Apple ID credentials / delivery payload | Business events on `business` channel (JSON lines) |
+| `PAYMENT_WEBHOOK_SECRET`, `X-Signature` | Non-secret gateway fields in `payments.gateway_response` |
+| Bearer tokens in logs | Token *names* (User-Agent) for revoke UX |
+
+Delivery simulation deliberately does not persist account credentials. Production would write them to an encrypted vault / one-time reveal store.
+
+---
+
+## Scaling (100k orders/day)
+
+≈ 1.2 orders/sec average; peaks are higher. The modular monolith scales by isolating bottlenecks, not by premature service splits.
+
+### Bottlenecks
+
+| Hot path | Risk |
+| --- | --- |
+| Checkout `lockForUpdate` on popular SKUs | Lock wait under flash sales |
+| Webhook + delivery dispatch | Worker lag if under-provisioned |
+| Admin list queries | Missing indexes / N+1 (mitigated with eager loads) |
+| Catalog reads | Solved by `products:list` cache — do **not** cache checkout stock |
+
+### Database
+
+- Keep write path short: one TX, one locked row, one insert, one decrement.
+- Read replicas for admin/reporting; checkout/webhook stay on primary.
+- Partition or archive old `orders` / `delivery_attempts` when tables grow.
+- Connection pooling (PgBouncer / ProxySQL) before sharding.
+- Unique indexes already protect idempotency and webhook dedupe under load.
+
+### Queue workers
+
+- Horizontal `queue:work` (or Supervisor/K8s) on Redis.
+- Separate queues later: `payments` vs `delivery` so delivery latency does not block other jobs.
+- Tune `--timeout` and Redis `retry_after` together.
+- Alert on `failed_jobs` growth and queue depth; Horizon optional for ops UI.
+
+### Caching
+
+- Keep catalog cache; invalidate on product write / stock change (already wired).
+- Never cache inventory availability for purchase decisions.
+- Session/token lookups stay on Redis; optional Redis rate-limiter store under multi-node app.
+
+### App tier
+
+- Stateless PHP-FPM / Octane nodes behind a load balancer.
+- Sticky sessions only if relying on cookie SPA auth; bearer API clients need none.
+- Rate limits already cap checkout spam and webhook floods.
+
+At 100k/day this shape holds. Microservices become relevant when *teams* or *deploy cadences* diverge — not when QPS is still modest.
+
+---
+
+## Decisions
+
+| Decision | Why |
+| --- | --- |
+| **Modular monolith** | Clear module boundaries + one deployable. Shared DB/TX for checkout correctness without distributed sagas. |
+| **Pessimistic locking** | Digital stock is scarce; oversell is unacceptable. Serialize on the product row. |
+| **Redis (queue + cache)** | Low-latency jobs and catalog reads; Laravel-native drivers; no extra broker for this scale. |
+| **Queues for delivery** | Isolates flaky/latency-prone provider work from webhook ACK. Enables retries without blocking HTTP. |
+| **Not microservices** | Would split the TX boundary (checkout stock + order), force async consistency, multiply ops cost. Extract a service only when a module’s scaling or ownership truly diverges. |
+| **Policies over inline checks** | One AuthZ source for API, services, and admin UI. |
+| **API version in bootstrap** | Single `api/v1` prefix; modules stay version-agnostic. |
+| **Sanctum for API / Fortify for web** | Token clients ≠ browser sessions; same User model. |
+| **No Horizon in-repo** | Assignment scope; `queue:failed` is enough locally. |
+
+---
+
+## Testing
+
+Pest feature tests assert behavior (HTTP, policies, jobs), not private methods.
+
+| Area | Coverage | Filter / file |
+| --- | --- | --- |
+| Checkout | Success, insufficient stock | `CheckoutService`, `CriticalDomainFlows` |
+| Concurrency | No oversell | `Oversell` |
+| Idempotency | Same key → same order | `CheckoutIdempotency` |
+| Webhook | Bad HMAC → 401; good → pay + job | `PaymentWebhook` |
+| AuthZ | Stranger 403; admin OK | `OrderAuthorization` |
+| Delivery | Success, retries, terminal fail | `DeliverOrderJob` |
+| Rate limits | 429 on checkout / webhook | `ApiRateLimiting` |
+| Cache | List cache + invalidation | `ProductCatalogCache` |
+| API auth | Sanctum token issue/revoke | `ApiTokenAuth` |
+| Admin | Stats, stock edit, cancel/refund | `AdminPanel` |
+| OpenAPI | `/api/v1` only, bearer scheme | `ApiDocumentation` |
+
+```bash
+php artisan test --compact
+php artisan test --compact tests/Feature/CriticalDomainFlowsTest.php
+```
+
+---
+
+## API surface (quick ref)
+
+| Method | Path | Auth |
+| --- | --- | --- |
+| `POST` | `/api/v1/auth/token` | public (throttled) |
+| `GET` | `/api/v1/auth/user` | Sanctum |
+| `POST` | `/api/v1/auth/logout` | Sanctum |
+| `GET` | `/api/v1/products` | public |
+| `POST` | `/api/v1/orders/checkout` | Sanctum + `Idempotency-Key` |
+| `GET` | `/api/v1/orders`, `/api/v1/orders/{order}` | Sanctum + policy |
+| `POST` | `/api/v1/orders/{order}/cancel\|refund` | Sanctum + policy |
+| `POST` | `/api/v1/webhooks/payment` | HMAC `X-Signature` |
+
+OpenAPI: `/docs/api` · JSON: `/docs/api.json` (local open; prod admins via `viewApiDocs`).
+
+Admin UI: `/dashboard/*` (admin only) — orders, products (stock), payments, deliveries, business logs.

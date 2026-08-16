@@ -43,6 +43,9 @@
 @theme {
     --font-sans: 'Vazirmatn', 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
 
+    /* English documentation face. Persian docs stay on Vazirmatn (--font-sans). */
+    --font-en: 'Poppins', 'Instrument Sans', ui-sans-serif, system-ui, sans-serif;
+
     /* Pinned so Vazirmatn never leaks into log output, where column alignment matters. */
     --font-mono: ui-monospace, 'SF Mono', SFMono-Regular, 'JetBrains Mono', Menlo, Consolas, 'Liberation Mono', 'Courier New', monospace;
 
@@ -246,8 +249,211 @@
         @apply text-amber-300;
     }
 
+    /* Rendered README. Direction and face follow the document language, not the
+       panel: English uses Poppins/LTR, Persian uses Vazirmatn/RTL. Typography is
+       hand-rolled because @tailwindcss/typography is not a project dependency. */
+    /* Segmented language switch. Kept LTR by the markup so EN always precedes FA. */
+    .doc-lang {
+        @apply inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-zinc-100/80 p-1 dark:border-white/10 dark:bg-white/5;
+    }
+
+    .doc-lang-option {
+        @apply inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1 text-[13px] font-medium text-zinc-500 transition duration-200 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-white;
+    }
+
+    .doc-lang-option-active {
+        @apply bg-white text-brand-700 shadow-sm dark:bg-brand-500/20 dark:text-brand-200;
+    }
+
+    .doc-lang-code {
+        @apply font-mono text-[11px] tracking-wide opacity-60;
+    }
+
+    .doc-toc {
+        @apply grid max-h-[calc(100vh-9rem)] gap-0.5 overflow-y-auto text-sm;
+        scroll-behavior: smooth;
+    }
+
+    .doc-toc-link {
+        /* Border sits on the reading-start edge so RTL keeps the marker on the right. */
+        @apply flex items-center gap-2 truncate rounded-lg border-s-2 border-transparent px-2 py-1.5 text-zinc-600 transition duration-200 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-800 dark:text-zinc-400 dark:hover:bg-brand-500/10 dark:hover:text-brand-200;
+    }
+
+    .doc-toc-link-active {
+        @apply border-brand-500 bg-brand-50 font-medium text-brand-800 dark:bg-brand-500/15 dark:text-brand-200;
+    }
+
+    .doc-toc-bullet {
+        @apply size-1.5 shrink-0 rounded-full bg-zinc-300 transition duration-200 dark:bg-zinc-600;
+    }
+
+    .doc-toc-link:hover .doc-toc-bullet,
+    .doc-toc-link-active .doc-toc-bullet {
+        @apply scale-125 bg-brand-500;
+    }
+
+    /* Indent follows reading direction so RTL nesting stays on the right. */
+    .doc-toc-link-sub {
+        @apply py-1 text-[13px] text-zinc-500 ps-6 dark:text-zinc-500;
+    }
+
+    .doc-toc-link-sub-active {
+        @apply text-brand-700 dark:text-brand-300;
+    }
+
+    .doc-toc-en {
+        font-family: var(--font-en);
+    }
+
+    /* One card per README section; the offset keeps jump links clear of the header. */
+    .doc-section {
+        scroll-margin-top: 1.5rem;
+    }
+
+    /* Section titles are Blade headings, so they need the doc face explicitly. */
+    .doc-section-en .doc-section-head {
+        font-family: var(--font-en);
+    }
+
+    .doc-section-intro {
+        @apply border-brand-100 bg-brand-50/40 dark:border-brand-500/20 dark:bg-brand-500/5;
+    }
+
+    .doc-section-card {
+        @apply transition duration-200 hover:border-brand-200 dark:hover:border-brand-500/30;
+    }
+
+    .doc-section-head {
+        @apply mb-4 flex items-center justify-between gap-3 border-b border-zinc-200 pb-3 dark:border-white/10;
+    }
+
+    .doc-section-anchor {
+        @apply font-mono text-sm text-zinc-300 no-underline opacity-0 transition duration-200 dark:text-zinc-600;
+    }
+
+    .doc-section-card:hover .doc-section-anchor {
+        @apply text-brand-500 opacity-100;
+    }
+
+    .markdown-doc {
+        @apply text-[15px] leading-7 text-zinc-700 dark:text-zinc-300;
+    }
+
+    .markdown-doc-en {
+        font-family: var(--font-en);
+        @apply tracking-[-0.005em];
+    }
+
+    .markdown-doc-fa {
+        font-family: var(--font-sans);
+        @apply leading-8;
+    }
+
+    /* Latin payloads inside a Persian doc: shell blocks and identifiers must not
+       inherit RTL or the Persian face. Table text itself stays RTL. */
+    .markdown-doc-fa pre,
+    .markdown-doc-fa code {
+        direction: ltr;
+        unicode-bidi: isolate;
+        text-align: left;
+        font-family: var(--font-mono);
+    }
+
+    .markdown-doc > :first-child {
+        @apply mt-0;
+    }
+
+    .markdown-doc h1 {
+        @apply mb-2 text-3xl font-semibold tracking-tight text-zinc-900 dark:text-white;
+    }
+
+    .markdown-doc h2 {
+        @apply mt-10 mb-3 border-b border-zinc-200 pb-2 text-xl font-semibold text-zinc-900 dark:border-white/10 dark:text-white;
+        scroll-margin-top: 1.5rem;
+    }
+
+    .markdown-doc h3 {
+        @apply mt-7 mb-2 text-base font-semibold text-brand-700 dark:text-brand-300;
+        scroll-margin-top: 1.5rem;
+    }
+
+    .markdown-doc p {
+        @apply my-3;
+    }
+
+    .markdown-doc a {
+        @apply font-medium text-brand-600 underline decoration-brand-300 underline-offset-2 hover:text-brand-700 dark:text-brand-400 dark:decoration-brand-700;
+    }
+
+    .markdown-doc strong {
+        @apply font-semibold text-zinc-900 dark:text-white;
+    }
+
+    .markdown-doc ul {
+        @apply my-3 list-disc space-y-1 ps-5;
+    }
+
+    .markdown-doc ol {
+        @apply my-3 list-decimal space-y-1 ps-5;
+    }
+
+    .markdown-doc li::marker {
+        @apply text-brand-500;
+    }
+
+    .markdown-doc hr {
+        @apply my-8 border-zinc-200 dark:border-white/10;
+    }
+
+    .markdown-doc blockquote {
+        @apply my-4 border-s-2 border-brand-400 bg-brand-50/60 px-4 py-2 text-zinc-600 dark:bg-brand-500/10 dark:text-zinc-300;
+    }
+
+    /* Inline code chip — distinct from fenced blocks. */
+    .markdown-doc :not(pre) > code {
+        @apply rounded-md border border-zinc-200 bg-zinc-100 px-1.5 py-0.5 font-mono text-[12.5px] text-brand-700 dark:border-white/10 dark:bg-white/5 dark:text-brand-300;
+    }
+
+    /* Fenced blocks stay dark in both schemes: they hold shell + ASCII diagrams. */
+    .markdown-doc pre {
+        @apply my-4 overflow-x-auto rounded-xl border border-zinc-800 bg-zinc-950 p-4;
+        color-scheme: dark;
+    }
+
+    .markdown-doc pre code {
+        @apply block font-mono text-[12.5px] leading-6 whitespace-pre text-zinc-200;
+        tab-size: 4;
+    }
+
+    .markdown-doc table {
+        @apply my-5 w-full border-collapse overflow-hidden rounded-lg text-sm;
+    }
+
+    .markdown-doc thead {
+        @apply bg-zinc-100 dark:bg-white/5;
+    }
+
+    .markdown-doc th {
+        @apply border border-zinc-200 px-3 py-2 text-start font-semibold text-zinc-900 dark:border-white/10 dark:text-white;
+    }
+
+    .markdown-doc td {
+        @apply border border-zinc-200 px-3 py-2 align-top dark:border-white/10;
+    }
+
+    .markdown-doc tbody tr:nth-child(even) {
+        @apply bg-zinc-50/70 dark:bg-white/[0.02];
+    }
+
     .terminal .json-view .json-literal {
         @apply text-fuchsia-300;
+    }
+}
+
+/* Jump links in the docs sidebar glide instead of teleporting. */
+@media (prefers-reduced-motion: no-preference) {
+    html {
+        scroll-behavior: smooth;
     }
 }
 
@@ -281,6 +487,28 @@
     .dock-marquee {
         animation: none;
     }
+}
+
+/* Sidebar navigation: brand-green hover and a clearly marked current page.
+   Flux ships neutral zinc states, so these are intentional overrides. */
+[data-flux-sidebar-item] {
+    @apply transition-colors duration-200 ease-out;
+}
+
+[data-flux-sidebar-item]:hover:not([data-current]) {
+    @apply bg-brand-50! text-brand-800!;
+}
+
+[data-flux-sidebar-item][data-current] {
+    @apply border-brand-200! bg-brand-100! font-medium text-brand-800!;
+}
+
+.dark [data-flux-sidebar-item]:hover:not([data-current]) {
+    @apply bg-brand-500/12! text-brand-200!;
+}
+
+.dark [data-flux-sidebar-item][data-current] {
+    @apply border-brand-500/30! bg-brand-500/20! text-brand-100!;
 }
 
 [data-flux-field]:not(ui-radio, ui-checkbox) {
