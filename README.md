@@ -259,6 +259,35 @@ HTTP responses use `OrderResource` (lists later: `OrderResource::collection(...)
 
 Ownership of an existing idempotent order is authorized via `OrderPolicy::view` (`#[UsePolicy]` on `Order` + `Gate::authorize`). Same key + different `product_id` stays an idempotency `409`, not a policy denial.
 
+#### Authorization (`OrderPolicy`)
+
+Rules live in `Modules\Order\Policies\OrderPolicy` — **not** `if ($order->user_id !== auth()->id())` in controllers.
+
+| Ability | Customer | Admin (`users.is_admin`) |
+| --- | --- | --- |
+| `view` | Own orders only | Any order |
+| `cancel` | Denied | Any order |
+| `refund` | Denied | Any order |
+
+Registration: `#[UsePolicy(OrderPolicy::class)]` on `Order`. Admin short-circuit via `before()`. Routes use `can:view,order` (etc.) middleware; controllers call `$this->authorize(...)`.
+
+```http
+GET  /api/orders/{order}
+POST /api/orders/{order}/cancel
+POST /api/orders/{order}/refund
+```
+
+| Concept | Meaning |
+| --- | --- |
+| Authentication | Who are you? (`auth` middleware) |
+| Authorization | What may you do? (Policy / `can` / Gate) |
+| Why Policy | One place for rules; reusable from HTTP, services, Blade; testable without copying `user_id` checks |
+| Scaling roles | Extend `before()` / `isAdmin()` → roles/permissions later; abilities stay stable |
+
+```bash
+php artisan test --compact --filter=OrderAuthorization
+```
+
 Controller-only “if exists return” is not enough — two parallel requests can both pass the check before either inserts.
 
 ```bash
